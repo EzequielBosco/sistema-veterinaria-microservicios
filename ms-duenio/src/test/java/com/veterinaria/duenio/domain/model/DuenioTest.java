@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /** Regla de dominio del telefono del duenio (Duenio.validarTelefono). */
 class DuenioTest {
 
-    private static final String MENSAJE = "El teléfono debe tener entre 10 y 13 dígitos";
+    private static final String MENSAJE = "El teléfono debe tener entre 10 y 13 dígitos numéricos.";
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {

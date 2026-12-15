@@ -160,7 +160,7 @@ class DuenioServiceImplTest {
 
         BadRequestException ex = assertThrows(BadRequestException.class, () -> duenioService.registrar(duenio));
 
-        assertThat(ex.getMessage()).isEqualTo("El teléfono debe tener entre 10 y 13 dígitos");
+        assertThat(ex.getMessage()).isEqualTo("El teléfono debe tener entre 10 y 13 dígitos numéricos.");
         verifyNoInteractions(duenioRepository);
     }
 

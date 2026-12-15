@@ -1,5 +1,6 @@
 package com.veterinaria.turno.adapter.out.persistence;
 
+import com.veterinaria.turno.domain.model.EstadoTurno;
 import com.veterinaria.turno.domain.model.Turno;
 import com.veterinaria.turno.domain.port.out.TurnoRepositoryPort;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -20,6 +21,9 @@ public interface TurnoRepository extends JpaRepository<Turno, Long>, TurnoReposi
     List<Turno> findDistinctByParticipacionesVeterinarioIdOrderByFechaAscHoraAsc(Long veterinarioId);
 
     List<Turno> findByMascotaIdOrderByFechaAscHoraAsc(Long mascotaId);
+
+    /** Derivado del nombre: SELECT ... LIMIT 1 con mascota, fecha y estado distinto al indicado. Sin SQL escrito. */
+    boolean existsByMascotaIdAndFechaAndEstadoNot(Long mascotaId, LocalDate fecha, EstadoTurno estado);
 
     @Override
     default List<Turno> buscarTodos() {
@@ -44,6 +48,11 @@ public interface TurnoRepository extends JpaRepository<Turno, Long>, TurnoReposi
     @Override
     default List<Turno> buscarPorMascotaId(Long mascotaId) {
         return findByMascotaIdOrderByFechaAscHoraAsc(mascotaId);
+    }
+
+    @Override
+    default boolean existePorMascotaYFechaExcluyendoEstado(Long mascotaId, LocalDate fecha, EstadoTurno estadoExcluido) {
+        return existsByMascotaIdAndFechaAndEstadoNot(mascotaId, fecha, estadoExcluido);
     }
 
     @Override

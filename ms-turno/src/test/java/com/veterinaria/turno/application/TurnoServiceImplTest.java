@@ -2,6 +2,7 @@ package com.veterinaria.turno.application;
 
 import com.veterinaria.turno.domain.exception.BadRequestException;
 import com.veterinaria.turno.domain.exception.EstadoTurnoInvalidoException;
+import com.veterinaria.turno.domain.exception.MascotaConTurnoEnFechaException;
 import com.veterinaria.turno.domain.exception.MascotaNotFoundException;
 import com.veterinaria.turno.domain.exception.TurnoNotFoundException;
 import com.veterinaria.turno.domain.exception.TurnoSuperpuestoException;
@@ -64,7 +65,45 @@ class TurnoServiceImplTest {
         assertThat(resultado.getEstado()).isEqualTo(EstadoTurno.PENDIENTE);
         verify(mascotaService).existsById(1L);
         verify(veterinarioService).existsById(2L);
+        verify(turnoRepository).existePorMascotaYFechaExcluyendoEstado(1L, FECHA, EstadoTurno.CANCELADO);
         verify(turnoRepository).guardar(turno);
+    }
+
+    @Test
+    void registrar_cuandoLaMascotaYaTieneTurnoEseDia_lanzaMascotaConTurnoEnFechaExceptionYNoGuarda() {
+        // Otro veterinario y sin superposicion horaria: lo unico que falla es la regla de un turno por dia
+        Turno turno = crearTurno(LocalTime.of(17, 0), 30);
+        turno.agregarParticipacion(3L, RolVeterinario.PRINCIPAL);
+        referenciasExistentes();
+        when(turnoRepository.buscarPorVeterinarioYFecha(3L, FECHA)).thenReturn(List.of());
+        when(turnoRepository.existePorMascotaYFechaExcluyendoEstado(1L, FECHA, EstadoTurno.CANCELADO)).thenReturn(true);
+
+        MascotaConTurnoEnFechaException ex = assertThrows(MascotaConTurnoEnFechaException.class,
+                () -> turnoService.registrar(turno));
+
+        assertThat(ex.getMessage()).isEqualTo("La mascota ya tiene un turno asignado para ese día");
+        verify(turnoRepository, never()).guardar(any(Turno.class));
+    }
+
+    @Test
+    void registrar_conRequestInvalido_noConsultaLaReglaDeUnTurnoPorDia() {
+        Turno turno = crearTurno(LocalTime.of(10, 0), 30);   // sin veterinarios
+
+        assertThrows(BadRequestException.class, () -> turnoService.registrar(turno));
+        verify(turnoRepository, never()).existePorMascotaYFechaExcluyendoEstado(anyLong(), any(), any());
+    }
+
+    @Test
+    void registrar_conTurnoSuperpuesto_informaLaSuperposicionAntesQueLaReglaDelDia() {
+        Turno existente = crearTurno(LocalTime.of(10, 0), 30);
+        existente.setId(1L);
+        Turno nuevo = crearTurno(LocalTime.of(10, 15), 30);
+        nuevo.agregarParticipacion(2L, RolVeterinario.PRINCIPAL);
+        referenciasExistentes();
+        when(turnoRepository.buscarPorVeterinarioYFecha(2L, FECHA)).thenReturn(List.of(existente));
+
+        assertThrows(TurnoSuperpuestoException.class, () -> turnoService.registrar(nuevo));
+        verify(turnoRepository, never()).existePorMascotaYFechaExcluyendoEstado(anyLong(), any(), any());
     }
 
     @Test
@@ -189,6 +228,56 @@ class TurnoServiceImplTest {
         assertThat(resultado.getHora()).isEqualTo(LocalTime.of(10, 10));
         assertThat(resultado.getParticipaciones()).hasSize(2);
         assertThat(resultado.getParticipaciones()).allMatch(participacion -> participacion.getTurno() == existente);
+    }
+
+    @Test
+    void actualizar_moviendoElTurnoAUnDiaEnQueLaMascotaYaTieneTurno_lanzaMascotaConTurnoEnFechaException() {
+        LocalDate otroDia = FECHA.plusDays(1);
+        Turno existente = crearTurno(LocalTime.of(10, 0), 30);
+        existente.setId(1L);
+        Turno cambios = crearTurno(LocalTime.of(10, 0), 30);
+        cambios.setFecha(otroDia);
+        cambios.agregarParticipacion(2L, RolVeterinario.PRINCIPAL);
+        referenciasExistentes();
+        when(turnoRepository.buscarPorId(1L)).thenReturn(existente);
+        when(turnoRepository.buscarPorVeterinarioYFecha(2L, otroDia)).thenReturn(List.of());
+        when(turnoRepository.existePorMascotaYFechaExcluyendoEstado(1L, otroDia, EstadoTurno.CANCELADO)).thenReturn(true);
+
+        assertThrows(MascotaConTurnoEnFechaException.class, () -> turnoService.actualizar(1L, cambios));
+        assertThat(existente.getFecha()).isEqualTo(FECHA);
+        verify(turnoRepository, never()).guardar(any(Turno.class));
+    }
+
+    @Test
+    void actualizar_cambiandoDeMascota_validaLaReglaParaLaMascotaNueva() {
+        Turno existente = crearTurno(LocalTime.of(10, 0), 30);
+        existente.setId(1L);
+        Turno cambios = crearTurno(LocalTime.of(10, 0), 30);
+        cambios.setMascotaId(7L);
+        cambios.agregarParticipacion(2L, RolVeterinario.PRINCIPAL);
+        referenciasExistentes();
+        when(turnoRepository.buscarPorId(1L)).thenReturn(existente);
+        when(turnoRepository.buscarPorVeterinarioYFecha(2L, FECHA)).thenReturn(List.of(existente));
+        when(turnoRepository.existePorMascotaYFechaExcluyendoEstado(7L, FECHA, EstadoTurno.CANCELADO)).thenReturn(true);
+
+        assertThrows(MascotaConTurnoEnFechaException.class, () -> turnoService.actualizar(1L, cambios));
+        verify(turnoRepository, never()).guardar(any(Turno.class));
+    }
+
+    @Test
+    void actualizar_sinCambiarMascotaNiFecha_noConsultaLaReglaDeUnTurnoPorDia() {
+        // El unico turno de la mascota ese dia es el que se esta editando: no es un segundo turno
+        Turno existente = crearTurno(LocalTime.of(10, 0), 30);
+        existente.setId(1L);
+        Turno cambios = crearTurno(LocalTime.of(15, 0), 45);
+        cambios.agregarParticipacion(2L, RolVeterinario.PRINCIPAL);
+        referenciasExistentes();
+        when(turnoRepository.buscarPorId(1L)).thenReturn(existente);
+        when(turnoRepository.buscarPorVeterinarioYFecha(2L, FECHA)).thenReturn(List.of(existente));
+        when(turnoRepository.guardar(existente)).thenReturn(existente);
+
+        assertThat(turnoService.actualizar(1L, cambios).getHora()).isEqualTo(LocalTime.of(15, 0));
+        verify(turnoRepository, never()).existePorMascotaYFechaExcluyendoEstado(anyLong(), any(), any());
     }
 
     @Test

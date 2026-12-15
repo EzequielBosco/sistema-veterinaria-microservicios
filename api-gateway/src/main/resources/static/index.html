@@ -1316,7 +1316,7 @@ document.getElementById("formTurno").addEventListener("submit", async (e) => {
     }
     bootstrap.Modal.getInstance(document.getElementById("modalTurno")).hide();
     await cargarTurnos();
-  } catch(e) { mostrarError("errTurno", e.message); }   // 400 reglas, 404 mascota/vet, 409 superposición, 503 servicio caído
+  } catch(e) { mostrarError("errTurno", e.message); }   // 400 reglas, 404 mascota/vet, 409 superposición o mascota con turno ese día, 503 servicio caído
 });
 
 async function cancelarTurno(id) {

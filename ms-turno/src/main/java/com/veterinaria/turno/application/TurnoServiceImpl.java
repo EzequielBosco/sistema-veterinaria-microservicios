@@ -2,6 +2,7 @@ package com.veterinaria.turno.application;
 
 import com.veterinaria.turno.domain.exception.BadRequestException;
 import com.veterinaria.turno.domain.exception.EstadoTurnoInvalidoException;
+import com.veterinaria.turno.domain.exception.MascotaConTurnoEnFechaException;
 import com.veterinaria.turno.domain.exception.MascotaNotFoundException;
 import com.veterinaria.turno.domain.exception.TurnoNotFoundException;
 import com.veterinaria.turno.domain.exception.TurnoSuperpuestoException;
@@ -27,8 +28,8 @@ import java.util.Set;
 
 /**
  * Lógica de negocio de Turno. Depende SOLO de puertos (in/out), nunca de adapter.*
- * Las reglas de veterinarios por turno y de superposicion se validan localmente:
- * turnos y participaciones viven en la misma BD.
+ * Las reglas de veterinarios por turno, de superposicion y de un turno por dia por mascota se validan
+ * localmente: turnos y participaciones viven en la misma BD.
  * La existencia de la mascota y de los veterinarios se valida contra ms-mascota y ms-veterinario
  * a traves de los puertos MascotaServicePort y VeterinarioServicePort (implementados con Feign).
  */
@@ -96,6 +97,7 @@ public class TurnoServiceImpl implements TurnoService {
         validarTurno(turno);
         validarReferencias(turno);
         validarDisponibilidad(turno, null);
+        validarUnTurnoPorDia(turno);
         // Regla de negocio: todo turno nace PENDIENTE
         turno.setEstado(EstadoTurno.PENDIENTE);
         return turnoRepository.guardar(turno);
@@ -108,6 +110,11 @@ public class TurnoServiceImpl implements TurnoService {
         Turno existente = buscarPorId(id);
         validarReferencias(turno);
         validarDisponibilidad(turno, id);
+        // Si el PUT no cambia la mascota ni la fecha, no puede agregarle un segundo turno a ese dia.
+        // Si cambia alguna, el propio turno todavia no esta en (mascota, fecha) nuevas: la consulta no lo encuentra.
+        if (!existente.getMascotaId().equals(turno.getMascotaId()) || !existente.getFecha().equals(turno.getFecha())) {
+            validarUnTurnoPorDia(turno);
+        }
 
         existente.setFecha(turno.getFecha());
         existente.setHora(turno.getHora());
@@ -190,6 +197,19 @@ public class TurnoServiceImpl implements TurnoService {
             if (!veterinarioService.existsById(participacion.getVeterinarioId())) {
                 throw new VeterinarioNotFoundException(participacion.getVeterinarioId());
             }
+        }
+    }
+
+    /**
+     * Regla de negocio: una mascota no puede tener dos turnos el mismo dia, con ningun veterinario.
+     * Es una consulta de existencia en la base (no trae los turnos a memoria) y corre antes del guardado,
+     * despues de las demas validaciones: un request que ya fallaba por otra regla sigue dando el mismo error.
+     * Los turnos CANCELADOS no cuentan, igual que en la superposicion: cancelar libera el dia.
+     */
+    private void validarUnTurnoPorDia(Turno turno) {
+        if (turnoRepository.existePorMascotaYFechaExcluyendoEstado(
+                turno.getMascotaId(), turno.getFecha(), EstadoTurno.CANCELADO)) {
+            throw new MascotaConTurnoEnFechaException();
         }
     }
 

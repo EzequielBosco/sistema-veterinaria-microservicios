@@ -2,6 +2,7 @@ package com.veterinaria.turno.adapter.in.web;
 
 import com.veterinaria.turno.domain.exception.BadRequestException;
 import com.veterinaria.turno.domain.exception.EstadoTurnoInvalidoException;
+import com.veterinaria.turno.domain.exception.MascotaConTurnoEnFechaException;
 import com.veterinaria.turno.domain.exception.MascotaNotFoundException;
 import com.veterinaria.turno.domain.exception.ServicioNoDisponibleException;
 import com.veterinaria.turno.domain.exception.TurnoNotFoundException;
@@ -71,6 +72,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TurnoSuperpuestoException.class)
     public ResponseEntity<ErrorResponse> manejarSuperpuesto(TurnoSuperpuestoException ex,
                                                             HttpServletRequest request) {
+        return construir(HttpStatus.CONFLICT, ex.getMessage(), request);
+    }
+
+    /** La mascota ya tiene otro turno ese dia (con cualquier veterinario) -> 409 Conflict */
+    @ExceptionHandler(MascotaConTurnoEnFechaException.class)
+    public ResponseEntity<ErrorResponse> manejarMascotaConTurnoEnFecha(MascotaConTurnoEnFechaException ex,
+                                                                       HttpServletRequest request) {
         return construir(HttpStatus.CONFLICT, ex.getMessage(), request);
     }
 

@@ -27,7 +27,7 @@ public class Duenio {
     // static: no son columnas, JPA no persiste los campos estaticos
     private static final String CARACTERES_DE_FORMATO = "[\\s()-]";   // espacios, parentesis y guiones
     private static final String TELEFONO_VALIDO = "\\d{10,13}";       // solo digitos, de 10 a 13
-    private static final String MENSAJE_TELEFONO_INVALIDO = "El teléfono debe tener entre 10 y 13 dígitos";
+    private static final String MENSAJE_TELEFONO_INVALIDO = "El teléfono debe tener entre 10 y 13 dígitos numéricos.";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
