@@ -1,5 +1,6 @@
 package com.veterinaria.duenio.domain.model;
 
+import com.veterinaria.duenio.domain.exception.BadRequestException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -23,6 +24,11 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class Duenio {
 
+    // static: no son columnas, JPA no persiste los campos estaticos
+    private static final String CARACTERES_DE_FORMATO = "[\\s()-]";   // espacios, parentesis y guiones
+    private static final String TELEFONO_VALIDO = "\\d{10,13}";       // solo digitos, de 10 a 13
+    private static final String MENSAJE_TELEFONO_INVALIDO = "El teléfono debe tener entre 10 y 13 dígitos";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id_duenio")
@@ -42,4 +48,19 @@ public class Duenio {
 
     @Column(nullable = false, unique = true, length = 30)
     private String cedula;
+
+    /**
+     * Regla de dominio: el telefono tiene que servir para contactar al duenio.
+     * Descarta el formato que haya escrito el usuario (espacios, guiones y parentesis) y exige que lo que
+     * queda sean solo digitos, entre 10 y 13. Si es valido, el duenio queda con el telefono limpio;
+     * si es nulo, vacio o invalido, lanza BadRequestException (400) y el telefono no se modifica.
+     * La invoca el caso de uso (DuenioServiceImpl) antes de guardar.
+     */
+    public void validarTelefono() {
+        String limpio = telefono == null ? "" : telefono.replaceAll(CARACTERES_DE_FORMATO, "");
+        if (!limpio.matches(TELEFONO_VALIDO)) {
+            throw new BadRequestException(MENSAJE_TELEFONO_INVALIDO);
+        }
+        telefono = limpio;
+    }
 }

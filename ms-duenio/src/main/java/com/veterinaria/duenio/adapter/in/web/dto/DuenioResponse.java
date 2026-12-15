@@ -22,7 +22,7 @@ public class DuenioResponse {
     @Schema(description = "Cédula o DNI del dueño", example = "12345678")
     private String cedula;
 
-    @Schema(description = "Teléfono de contacto del dueño", example = "+54 11 1234-5678")
+    @Schema(description = "Teléfono de contacto del dueño (solo dígitos)", example = "1145678901")
     private String telefono;
 
     @Schema(description = "Correo electrónico del dueño", example = "juan.perez@gmail.com")

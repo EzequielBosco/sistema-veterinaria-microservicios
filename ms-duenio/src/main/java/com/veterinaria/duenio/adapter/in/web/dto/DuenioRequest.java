@@ -26,9 +26,9 @@ public class DuenioRequest {
     @Pattern(regexp = "\\d{7,8}", message = "La cedula/DNI debe tener 7 u 8 digitos")
     private String cedula;
 
-    @Schema(description = "Teléfono de contacto del dueño", example = "+54 11 1234-5678")
-    @NotBlank(message = "El telefono es obligatorio")
-    @Pattern(regexp = "^[0-9+()\\-\\s]{6,30}$", message = "El telefono debe tener un formato valido")
+    // Sin anotaciones de Bean Validation a proposito: el formato lo valida el dominio (Duenio.validarTelefono)
+    @Schema(description = "Teléfono de contacto del dueño: de 10 a 13 dígitos. Se aceptan espacios, guiones y paréntesis, que se descartan al guardar",
+            example = "11 4567-8901")
     private String telefono;
 
     @Schema(description = "Correo electrónico del dueño", example = "juan.perez@gmail.com")

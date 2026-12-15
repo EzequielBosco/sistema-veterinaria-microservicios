@@ -1,5 +1,6 @@
 package com.veterinaria.duenio.application;
 
+import com.veterinaria.duenio.domain.exception.BadRequestException;
 import com.veterinaria.duenio.domain.exception.DuenioNotFoundException;
 import com.veterinaria.duenio.domain.exception.DuplicateCedulaException;
 import com.veterinaria.duenio.domain.exception.DuplicateEmailException;
@@ -21,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -137,6 +139,55 @@ class DuenioServiceImplTest {
 
         assertThat(duenioService.registrar(duenio).getEmail()).isNull();
         verify(duenioRepository, never()).existePorEmail(anyString());
+    }
+
+    @Test
+    void registrar_conTelefonoConFormato_loGuardaSoloConDigitos() {
+        Duenio duenio = new Duenio(null, "Ana", "Gomez", "11 4567-8901", "ana@mail.com", "12345678");
+        when(duenioRepository.existePorCedula("12345678")).thenReturn(false);
+        when(duenioRepository.existePorEmail("ana@mail.com")).thenReturn(false);
+        when(duenioRepository.guardar(duenio)).thenReturn(duenio);
+
+        duenioService.registrar(duenio);
+
+        assertThat(duenio.getTelefono()).isEqualTo("1145678901");
+        verify(duenioRepository).guardar(duenio);
+    }
+
+    @Test
+    void registrar_conTelefonoInvalido_lanzaBadRequestSinTocarLaBD() {
+        Duenio duenio = new Duenio(null, "Ana", "Gomez", "12345", "ana@mail.com", "12345678");
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> duenioService.registrar(duenio));
+
+        assertThat(ex.getMessage()).isEqualTo("El teléfono debe tener entre 10 y 13 dígitos");
+        verifyNoInteractions(duenioRepository);
+    }
+
+    @Test
+    void registrar_sinTelefono_lanzaBadRequest() {
+        Duenio duenio = new Duenio(null, "Ana", "Gomez", null, "ana@mail.com", "12345678");
+
+        assertThrows(BadRequestException.class, () -> duenioService.registrar(duenio));
+        verifyNoInteractions(duenioRepository);
+    }
+
+    @Test
+    void actualizar_conTelefonoInvalido_lanzaBadRequestYNoGuarda() {
+        Duenio cambios = new Duenio(null, "Ana", "Gomez", "11-abcd-8901", "ana@mail.com", "12345678");
+
+        assertThrows(BadRequestException.class, () -> duenioService.actualizar(1L, cambios));
+        verifyNoInteractions(duenioRepository);
+    }
+
+    @Test
+    void actualizar_conTelefonoConFormato_guardaElTelefonoLimpio() {
+        Duenio existente = crearDuenio();
+        Duenio cambios = new Duenio(null, "Ana", "Gomez", "(011) 4567-8901", "ana@mail.com", "12345678");
+        when(duenioRepository.buscarPorId(1L)).thenReturn(existente);
+        when(duenioRepository.guardar(existente)).thenReturn(existente);
+
+        assertThat(duenioService.actualizar(1L, cambios).getTelefono()).isEqualTo("01145678901");
     }
 
     @Test

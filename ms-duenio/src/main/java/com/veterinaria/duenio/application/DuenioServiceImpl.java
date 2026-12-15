@@ -56,6 +56,8 @@ public class DuenioServiceImpl implements DuenioService {
     @Override
     @Transactional
     public Duenio registrar(Duenio duenio) {
+        // Regla de dominio: rechaza el telefono invalido (400) o lo deja limpio, antes de consultar la BD
+        duenio.validarTelefono();
         normalizarEmail(duenio);
         if (duenioRepository.existePorCedula(duenio.getCedula())) {
             throw new DuplicateCedulaException(duenio.getCedula());
@@ -69,6 +71,8 @@ public class DuenioServiceImpl implements DuenioService {
     @Override
     @Transactional
     public Duenio actualizar(Long id, Duenio duenio) {
+        // Misma regla que en el alta: si no, un PUT podria guardar un telefono invalido
+        duenio.validarTelefono();
         normalizarEmail(duenio);
         Duenio existente = buscarPorId(id);
 

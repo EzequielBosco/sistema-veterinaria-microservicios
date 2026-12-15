@@ -1,5 +1,6 @@
 package com.veterinaria.duenio.adapter.in.web;
 
+import com.veterinaria.duenio.domain.exception.BadRequestException;
 import com.veterinaria.duenio.domain.exception.DuenioNotFoundException;
 import com.veterinaria.duenio.domain.exception.DuplicateCedulaException;
 import com.veterinaria.duenio.domain.exception.DuplicateEmailException;
@@ -34,6 +35,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> manejarDuplicado(RuntimeException ex,
                                                           HttpServletRequest request) {
         return construir(HttpStatus.CONFLICT, ex.getMessage(), request);
+    }
+
+    /** Regla de dominio incumplida (ej. telefono invalido) -> 400 Bad Request */
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ErrorResponse> manejarBadRequest(BadRequestException ex,
+                                                           HttpServletRequest request) {
+        return construir(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
     }
 
     /** Fallos de @Valid (DTO invalido) -> 400 Bad Request */

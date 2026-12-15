@@ -85,11 +85,12 @@ public class DuenioController {
 
     @Operation(
         summary = "Registrar un nuevo dueño",
-        description = "Crea un nuevo dueño. La cédula debe tener entre 7 y 8 dígitos. El email y la cédula deben ser únicos en el sistema"
+        description = "Crea un nuevo dueño. La cédula debe tener entre 7 y 8 dígitos. El teléfono debe tener entre 10 y 13 dígitos " +
+            "(se descartan espacios, guiones y paréntesis y se guarda solo con dígitos). El email y la cédula deben ser únicos en el sistema"
     )
     @ApiResponses({
         @ApiResponse(responseCode = "201", description = "Dueño creado exitosamente"),
-        @ApiResponse(responseCode = "400", description = "Datos inválidos (falla de validación)",
+        @ApiResponse(responseCode = "400", description = "Datos inválidos (falla de validación o teléfono con formato inválido)",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
         @ApiResponse(responseCode = "409", description = "El email o la cédula ya están registrados",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
@@ -102,11 +103,12 @@ public class DuenioController {
 
     @Operation(
         summary = "Actualizar dueño",
-        description = "Modifica los datos de un dueño existente. La cédula debe tener entre 7 y 8 dígitos. El email y la cédula deben ser únicos en el sistema"
+        description = "Modifica los datos de un dueño existente. La cédula debe tener entre 7 y 8 dígitos. El teléfono debe tener entre 10 y 13 dígitos " +
+            "(se descartan espacios, guiones y paréntesis y se guarda solo con dígitos). El email y la cédula deben ser únicos en el sistema"
     )
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Dueño actualizado exitosamente"),
-        @ApiResponse(responseCode = "400", description = "Datos inválidos (falla de validación)",
+        @ApiResponse(responseCode = "400", description = "Datos inválidos (falla de validación o teléfono con formato inválido)",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
         @ApiResponse(responseCode = "404", description = "Dueño no encontrado",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
