@@ -13,6 +13,12 @@ spring:
               lower-case-service-id: true
           routes:
             # lb:// = Spring Cloud LoadBalancer: resuelve el nombre contra Eureka y balancea entre instancias
+            # Login y registro. Ruta PUBLICA: el AuthenticationFilter deja pasar /auth/** sin token.
+            # Todas las demas rutas exigen "Authorization: Bearer <token>" (si no, 401).
+            - id: ms-auth
+              uri: lb://ms-auth
+              predicates:
+                - Path=/auth/**
             - id: ms-duenio
               uri: lb://ms-duenio
               predicates:
@@ -37,6 +43,12 @@ spring:
                 allowed-methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
                 allowed-headers: "*"
                 allow-credentials: false
+
+# Clave con la que el AuthenticationFilter VERIFICA la firma de los tokens.
+# DEBE ser IDENTICA a jwt.secret de ms-auth.yml (que la usa para FIRMAR): si difieren, toda request da 401.
+# Solo la tienen ms-auth y el gateway: los microservicios de negocio no validan tokens.
+jwt:
+  secret: ${JWT_SECRET:huellitas-perdidas-secret-key-2026-muy-larga-para-ser-segura}
 
 management:
   endpoints:

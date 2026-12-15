@@ -11,12 +11,13 @@ Proyecto Maven multi-módulo, Spring Boot 4.1.1, Spring Cloud 2025.1.3, Java 21,
 |---|---|---|---|
 | `config-server` | 8888 | Spring Cloud Config | Configuración centralizada para todos los microservicios |
 | `eureka-server` | 8761 | Spring Cloud Netflix Eureka | Service Discovery: registro y localización de servicios |
-| `api-gateway` | 8080 | Spring Cloud Gateway (WebFlux) | **Único punto de entrada** para los clientes externos: enruta a cada microservicio vía Eureka |
+| `api-gateway` | 8080 | Spring Cloud Gateway (WebFlux) | **Único punto de entrada** para los clientes externos: valida el token JWT y enruta a cada microservicio vía Eureka |
 
 ### Microservicios
 
 | Módulo | Puerto | Base de datos | Entidades |
 |---|---|---|---|
+| `ms-auth` | 8085 | `auth_db` | Usuario (registro, login y emisión de tokens JWT) |
 | `ms-duenio` | 8081 | `duenio_db` | Duenio |
 | `ms-mascota` | 8082 | `mascota_db` | Mascota |
 | `ms-veterinario` | 8083 | `veterinario_db` | Veterinario |
@@ -50,7 +51,8 @@ Cada uno en su propia terminal, esperando que el anterior esté arriba:
 # 2. Eureka Server: tiene que estar UP antes que los microservicios
 ./mvnw spring-boot:run -pl eureka-server
 
-# 3. Microservicios, en cualquier orden
+# 3. Microservicios, en cualquier orden (ms-auth incluido: sin él no se puede obtener un token)
+./mvnw spring-boot:run -pl ms-auth
 ./mvnw spring-boot:run -pl ms-duenio
 ./mvnw spring-boot:run -pl ms-mascota
 ./mvnw spring-boot:run -pl ms-veterinario
@@ -71,8 +73,8 @@ Cada uno en su propia terminal, esperando que el anterior esté arriba:
 
 | Qué | URL |
 |---|---|
-| **Frontend** (servido por el gateway) | `http://localhost:8080` |
-| Dashboard de Eureka (deben aparecer los 4 servicios y `API-GATEWAY`) | `http://localhost:8761` |
+| **Frontend** (servido por el gateway; pide login) | `http://localhost:8080` |
+| Dashboard de Eureka (deben aparecer los 5 servicios y `API-GATEWAY`) | `http://localhost:8761` |
 | Rutas del gateway | `http://localhost:8080/actuator/gateway/routes` |
 | Config de un servicio servida por Config Server | `http://localhost:8888/ms-duenio/default` |
 | Swagger de cada servicio | `http://localhost:{puerto}/swagger-ui/index.html` |
@@ -88,6 +90,7 @@ perfil `native`, que sirve los archivos desde el classpath en lugar de un reposi
 |---|---|
 | `application.yml` | Config compartida por todos: URL de Eureka, JPA (`ddl-auto`, `show-sql`) y Actuator |
 | `ms-<servicio>.yml` | Config propia de cada servicio: datasource e `info.app` (tiene prioridad sobre la compartida) |
+| `ms-auth.yml`, `api-gateway.yml` | Además, la clave `jwt.secret` (la misma en los dos; ver [Seguridad](#seguridad-jwt)) |
 
 Cada microservicio solo tiene localmente su nombre, su puerto y el import del Config Server:
 
@@ -116,16 +119,18 @@ A partir del Sprint 12 **los clientes externos solo usan `http://localhost:8080`
 detalle interno. El gateway recibe cada request y, según el path, la reenvía al microservicio que corresponde,
 resolviendo su ubicación en Eureka (`lb://`):
 
-| Path externo (:8080) | Microservicio destino | Puerto interno |
-|---|---|---|
-| `/api/duenios/**` | `ms-duenio` | 8081 |
-| `/api/mascotas/**` | `ms-mascota` | 8082 |
-| `/api/veterinarios/**` | `ms-veterinario` | 8083 |
-| `/api/turnos/**` | `ms-turno` | 8084 |
-| `/actuator/**` | el propio `api-gateway` | 8080 |
+| Path externo (:8080) | Microservicio destino | Puerto interno | Token JWT |
+|---|---|---|---|
+| `/auth/**` | `ms-auth` | 8085 | No (público) |
+| `/api/duenios/**` | `ms-duenio` | 8081 | Sí |
+| `/api/mascotas/**` | `ms-mascota` | 8082 | Sí |
+| `/api/veterinarios/**` | `ms-veterinario` | 8083 | Sí |
+| `/api/turnos/**` | `ms-turno` | 8084 | Sí |
+| `/actuator/**` | el propio `api-gateway` | 8080 | No |
 
 ```
-Cliente ──▶ api-gateway :8080 ──LoggingFilter──▶ ruta por Path ──lb://ms-x (Eureka)──▶ ms-x :808x
+Cliente ──▶ api-gateway :8080 ──LoggingFilter──▶ AuthenticationFilter ──▶ ruta por Path ──lb://ms-x (Eureka)──▶ ms-x :808x
+                                                    └─ sin token válido: 401
 ```
 
 - **Rutas, CORS y Actuator** del gateway están en `config-repo/api-gateway.yml`; localmente solo tiene puerto,
@@ -141,6 +146,62 @@ Cliente ──▶ api-gateway :8080 ──LoggingFilter──▶ ruta por Path �
 - El gateway es **reactivo** (WebFlux, no Servlet): no debe tener `spring-boot-starter-webmvc`.
 - Los errores de negocio de los microservicios (400, 404, 409, 422 con su `ErrorResponse`) pasan intactos.
 - La comunicación **interna** (Feign entre servicios) no pasa por el gateway: va directo vía Eureka.
+
+## Seguridad (JWT)
+
+Desde el Sprint 14 **ninguna request de negocio llega a un microservicio sin un token JWT válido**. La seguridad
+tiene tres partes:
+
+| Parte | Qué hace |
+|---|---|
+| `ms-auth` (:8085) | Registra usuarios (contraseña con **BCrypt**) y emite tokens firmados. Es el único que conoce la tabla de usuarios. |
+| `api-gateway` | `AuthenticationFilter` (un `GlobalFilter` reactivo) verifica la firma y el vencimiento del token en **todas** las rutas salvo `/auth/**`. Sin token válido responde **401** y la request no llega al microservicio. |
+| Microservicios de negocio | **Sin cambios:** no validan tokens ni tienen Spring Security. Confían en que el gateway ya filtró. |
+
+```
+1. POST /auth/register {username, password, rol} ──▶ ms-auth: guarda el usuario (BCrypt) ──▶ 200 {"token": "eyJ..."}
+2. POST /auth/login    {username, password}      ──▶ ms-auth: BCrypt.matches ──────────────▶ 200 {"token": "eyJ..."}
+3. GET /api/mascotas   Authorization: Bearer eyJ...
+      └─▶ gateway: AuthenticationFilter ── firma OK y no vencido ──▶ ms-mascota (+ X-Auth-User, X-Auth-Rol)
+                                        └─ sin header / inválido / vencido ──▶ 401 (ms-mascota no se entera)
+```
+
+**El token** tiene tres partes `Header.Payload.Signature`. El payload lleva `sub` (username), `rol`, `iat` y `exp`
+(24 h). La firma es HMAC-SHA256 con la clave `jwt.secret`: el gateway la verifica con la misma clave, sin consultar
+la base de datos ni llamar a ms-auth.
+
+- **Clave compartida:** `jwt.secret` está en `config-repo/ms-auth.yml` (firma) y en `config-repo/api-gateway.yml`
+  (verifica) y **tiene que ser idéntica**: si difieren, toda request da 401. Mínimo 32 caracteres (256 bits): con
+  menos, JJWT lanza `WeakKeyException` al arrancar. La variable de entorno `JWT_SECRET` la reemplaza en los dos.
+  Los microservicios de negocio no la reciben.
+- **HS256 explícito:** `signWith(key, Jwts.SIG.HS256)`. Con `signWith(key)` solo, JJWT elige el algoritmo según el
+  largo de la clave: con la de 60 caracteres (480 bits) los tokens salían HS384.
+- **Headers hacia los microservicios:** el gateway agrega `X-Auth-User` (username) y `X-Auth-Rol`. Si el cliente
+  manda esos headers, se **reemplazan** por los del token: no se puede suplantar a otro usuario.
+- **Qué no pasa por el filtro:** el frontend estático (`/`, `/index.html`) y `/actuator/**` del gateway, porque un
+  `GlobalFilter` solo corre en las requests que matchean una ruta. Las rutas automáticas del discovery locator
+  (`/ms-mascota/**`, ...) sí exigen token.
+- **ms-auth y Spring Security:** `SecurityConfig` deja todos los endpoints abiertos (CSRF desactivado, sin sesión)
+  y aporta el `BCryptPasswordEncoder`. Se excluye `UserDetailsServiceAutoConfiguration` para que Spring no cree un
+  usuario en memoria con contraseña aleatoria que no se usa.
+- **Login sin pistas:** usuario inexistente y contraseña incorrecta devuelven el mismo 401
+  `Usuario o contrasena incorrectos`, así no se puede averiguar qué usernames existen.
+
+| Situación | Respuesta |
+|---|---|
+| `/api/**` sin header `Authorization` o sin el prefijo `Bearer ` | 401 sin body (gateway) |
+| Token mal formado, adulterado, firmado con otra clave o vencido | 401 sin body (gateway) |
+| Login con usuario inexistente o contraseña incorrecta | 401 `Usuario o contrasena incorrectos` (ms-auth) |
+| Registro con un username existente | 409 `El usuario X ya esta registrado` |
+| Registro sin datos o con un rol que no es `ADMIN`, `VET` o `RECEPCIONISTA` | 400 con el detalle |
+
+**Limitaciones conocidas** (fuera del alcance del sprint):
+
+- Quien llame directo a un microservicio (`:8081`-`:8085`) saltea el gateway y la autenticación: en producción esos
+  puertos no se exponen.
+- El rol viaja en el token pero todavía no restringe nada (autorización por rol: mejora opcional B del sprint), y el
+  registro es abierto: cualquiera puede crearse un usuario `ADMIN`.
+- Un token no se puede revocar antes de que venza: cerrar sesión en el frontend solo lo borra del navegador.
 
 ## Comunicación entre microservicios (OpenFeign)
 
@@ -246,7 +307,17 @@ componente de health lo aporta `CircuitBreakersHealthIndicator` de cada servicio
 Página única en HTML + Bootstrap 5 + JavaScript vanilla, en
 `api-gateway/src/main/resources/static/index.html`. La sirve el propio **API Gateway** en
 `http://localhost:8080`, así que todas las llamadas van por el gateway (`/api/...`, misma URL de origen, sin CORS).
-Se abre con todo el sistema levantado: config-server, eureka-server, los 4 microservicios y el gateway.
+Se abre con todo el sistema levantado: config-server, eureka-server, los 5 microservicios y el gateway.
+
+**Login:** sin sesión muestra la pantalla de *Iniciar sesión*, con la opción *Registrate* (usuario, contraseña y
+rol). Ambas llaman a `/auth/login` o `/auth/register` y entran directo con el token que devuelven.
+
+- El token se guarda en `localStorage` y viaja en cada llamada como `Authorization: Bearer <token>`. Al recargar la
+  página se sigue logueado hasta que el token vence (24 h).
+- La barra superior muestra el usuario, su rol y *Cerrar sesión*. El frontend solo **lee** el payload del token
+  para eso; quien verifica la firma es el gateway.
+- Si el gateway responde 401 (token vencido, adulterado o firmado con otra clave) se cierra la sesión y se vuelve al
+  login con un aviso. Un token guardado que ya venció se descarta sin hacer la llamada.
 
 | Tab | Qué permite | Endpoints que usa |
 |---|---|---|
@@ -269,9 +340,13 @@ Se abre con todo el sistema levantado: config-server, eureka-server, los 4 micro
 
 ## Colección de Postman
 
-`postman/Huellitas-Perdidas.postman_collection.json` (Postman → **Import**). Tiene 50 requests en carpetas
-ordenadas: Dueños, Mascotas, Veterinarios, Turnos, Errores de negocio, Infraestructura y Limpieza.
+`postman/Huellitas-Perdidas.postman_collection.json` (Postman → **Import**). Tiene 58 requests en carpetas
+ordenadas: Autenticación, Dueños, Mascotas, Veterinarios, Turnos, Errores de negocio, Infraestructura y Limpieza.
 
+- **Autenticación:** la carpeta 0 tiene los 5 escenarios del Sprint 14 (registro, login, request con token → 200,
+  sin token → 401, token inválido → 401) y los errores de login y registro. *Registrar usuario* y *Login* guardan
+  el token en `{{token}}`; la colección usa auth *Bearer Token* con esa variable, así que todas las requests
+  siguientes lo mandan. Para probar a mano, ejecutar primero *Login* (o *Registrar usuario*).
 - Las llamadas de negocio van por el gateway (`{{gateway}}` = `http://localhost:8080`); *Infraestructura* consulta
   directo a Eureka, Config Server y el Actuator de ms-turno.
 - Se puede ejecutar completa con el **Collection Runner**: los IDs creados se guardan en variables de la colección,
@@ -279,6 +354,15 @@ ordenadas: Dueños, Mascotas, Veterinarios, Turnos, Errores de negocio, Infraest
 - Cada request tiene tests que validan el código HTTP esperado (incluidos los errores 400, 404, 409 y 422).
 
 ## Endpoints
+
+### ms-auth (`/auth`, público)
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/auth/register` | Registrar `{username, password, rol}` (`ADMIN`, `VET` o `RECEPCIONISTA`). Devuelve `{"token": "..."}` (409 si el username existe) |
+| POST | `/auth/login` | Iniciar sesión `{username, password}`. Devuelve `{"token": "..."}` (401 si las credenciales no son válidas) |
+
+Todos los endpoints de abajo (`/api/**`) exigen el header `Authorization: Bearer <token>` cuando se llaman por el gateway.
 
 ### ms-duenio (`/api/duenios`)
 
@@ -361,6 +445,11 @@ ms-<servicio>/src/main/java/com/veterinaria/<servicio>/
             ├── <Y>Response.java         DTO de consumo (copia reducida del JSON remoto)
             └── <Y>FeignAdapter.java     implementa <Y>ServicePort (puerto de salida del dominio)
 ```
+
+`ms-auth` sigue la misma estructura (`Usuario` y el enum `Rol` en `domain/model`, `AuthService` y
+`UsuarioRepositoryPort` como puertos), con `JwtService` junto a `AuthServiceImpl` en `application/` y
+`config/SecurityConfig`. El puerto `AuthService` recibe datos simples (`username`, `password`, `rol`) y devuelve el
+token como `String`: los DTOs `RegisterRequest`/`LoginRequest`/`AuthResponse` solo existen en el adaptador web.
 
 **Regla de dependencias:** las dependencias siempre apuntan hacia adentro.
 

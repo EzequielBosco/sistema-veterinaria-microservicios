@@ -179,6 +179,12 @@
 
     /* ── Toast ────────────────────────────────────────────────── */
     .toast-container { z-index: 2000; }
+
+    /* ── Login / registro ────────────────────────────────────── */
+    .auth-card { max-width: 420px; margin: 3rem auto; }
+    .auth-card .auth-icon { font-size: 2.5rem; line-height: 1; }
+    .auth-card .auth-title { font-size: 1.35rem; font-weight: 700; letter-spacing: -.3px; }
+    .sesion-usuario { font-size: .85rem; font-weight: 600; }
   </style>
 </head>
 <body>
@@ -189,6 +195,14 @@
     <span style="font-size:1.5rem">🐾</span>
     <span class="brand">Clínica Veterinaria · Huellitas Perdidas</span>
     <span class="gateway-info ms-auto" id="gatewayInfo"></span>
+    <!-- hidden en el contenedor: .d-flex (con !important) le ganaría al atributo hidden -->
+    <div id="sesionInfo" class="ms-3" hidden>
+      <div class="d-flex align-items-center gap-2">
+        <span class="sesion-usuario" id="sesionUsuario"></span>
+        <span class="badge-rol" id="sesionRol"></span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="cerrarSesion()">Cerrar sesión</button>
+      </div>
+    </div>
   </div>
 </nav>
 
@@ -202,8 +216,44 @@
   </div>
 </div>
 
+<!-- ═══════════════════════════════ LOGIN / REGISTRO ══════════════════════════════
+     ms-auth vía gateway (/auth/login y /auth/register, rutas públicas). Ambos devuelven el token JWT. -->
+<div id="vistaLogin" class="container py-4" hidden>
+  <div class="apple-card auth-card">
+    <div class="text-center mb-4">
+      <div class="auth-icon">🐾</div>
+      <div class="auth-title mt-2" id="authTitulo">Iniciar sesión</div>
+      <div class="text-muted small" id="authSubtitulo">Ingresá con tu usuario para usar el sistema</div>
+    </div>
+    <form id="formAuth" novalidate>
+      <div class="mb-3">
+        <label class="form-label" for="authUsername">Usuario</label>
+        <input type="text" class="form-control" id="authUsername" maxlength="50" autocomplete="username" required />
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="authPassword">Contraseña</label>
+        <input type="password" class="form-control" id="authPassword" autocomplete="current-password" required />
+      </div>
+      <div class="mb-3" id="grupoRol" hidden>
+        <label class="form-label" for="authRol">Rol</label>
+        <select class="form-select" id="authRol">
+          <option value="ADMIN">Administrador</option>
+          <option value="VET">Veterinario/a</option>
+          <option value="RECEPCIONISTA" selected>Recepcionista</option>
+        </select>
+      </div>
+      <div id="errAuth" class="alert alert-danger py-2 small d-none"></div>
+      <button type="submit" class="btn btn-apple w-100" id="btnAuth">Ingresar</button>
+    </form>
+    <div class="text-center mt-3 small">
+      <span class="text-muted" id="authCambioTexto">¿No tenés usuario?</span>
+      <a href="#" id="authCambioLink">Registrate</a>
+    </div>
+  </div>
+</div>
+
 <!-- ═══════════════════════════════════ MAIN ══════════════════════════════════════ -->
-<div class="container py-4">
+<div class="container py-4" id="vistaApp" hidden>
 
   <!-- Tabs -->
   <ul class="nav nav-tabs mb-4" id="mainTabs">
@@ -522,7 +572,10 @@
    Todo pasa por el API Gateway (:8080), que enruta a cada microservicio vía Eureka.
    Servido por el gateway (http://localhost:8080/) se usa la ruta relativa /api.
    Abierto desde otro origen (Live Server, archivo) se apunta al gateway, que tiene CORS habilitado. */
-const API = location.port === "8080" ? "/api" : "http://localhost:8080/api";
+const GATEWAY = location.port === "8080" ? "" : "http://localhost:8080";
+const API  = `${GATEWAY}/api`;    // negocio: exige "Authorization: Bearer <token>" (si no, el gateway responde 401)
+const AUTH = `${GATEWAY}/auth`;   // ms-auth: login y registro, públicos
+const TOKEN_KEY = "huellitas.token";
 const MAX_MASCOTAS_POR_DUENIO = 5;
 const ESTADOS_CANCELABLES = ["PENDIENTE", "CONFIRMADO"];
 
@@ -536,16 +589,138 @@ function toast(msg, ok = true) {
   bootstrap.Toast.getOrCreateInstance(el, { delay: 4000 }).show();
 }
 
-/* ═══════════════════════════════════ FETCH HELPERS ════════════════════════════ */
+/* ════════════════════════════════════════════════════════════════════════════════
+   SESIÓN (JWT)
+   El token que devuelve ms-auth se guarda en localStorage y se manda en cada llamada a /api.
+   El frontend solo LEE el payload (usuario, rol, vencimiento) para mostrarlo: quien verifica la
+   firma es el gateway. Si el gateway responde 401 (token vencido o inválido) se vuelve al login.
+════════════════════════════════════════════════════════════════════════════════ */
+let sesion = null;   // { token, username, rol, exp }
+
+/** Decodifica el payload del JWT (base64url → JSON). null si el token no tiene el formato esperado. */
+function leerToken(token) {
+  try {
+    const base64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const claims = JSON.parse(new TextDecoder().decode(bytes));
+    return { token, username: claims.sub, rol: claims.rol, exp: claims.exp };
+  } catch (e) {
+    return null;
+  }
+}
+
+function sesionVigente(s) {
+  return !!s && typeof s.exp === "number" && s.exp * 1000 > Date.now();
+}
+
+/* localStorage puede no estar disponible (navegación privada estricta): la sesión sigue en memoria. */
+function guardarToken(token) { try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* solo en memoria */ } }
+function borrarToken()       { try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* nada que borrar */ } }
+function tokenGuardado()     { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } }
+
+function iniciarSesion(token) {
+  const s = leerToken(token);
+  if (!sesionVigente(s)) throw new Error("El servidor devolvió un token inválido.");
+  sesion = s;
+  guardarToken(token);
+  mostrarApp();
+}
+
+/** Cierra la sesión y vuelve al login. motivo: aviso a mostrar (ej. sesión vencida). */
+function cerrarSesion(motivo) {
+  const habiaSesion = sesion !== null;
+  sesion = null;
+  borrarToken();
+  document.querySelectorAll(".modal.show").forEach(m => bootstrap.Modal.getInstance(m)?.hide());
+  mostrarLogin();
+  // Con varias llamadas en paralelo (ej. tab Turnos) llegan varios 401: se avisa una sola vez
+  if (motivo && habiaSesion) toast(motivo, false);
+}
+
+function mostrarApp() {
+  document.getElementById("vistaLogin").hidden = true;
+  document.getElementById("vistaApp").hidden = false;
+  document.getElementById("sesionInfo").hidden = false;
+  document.getElementById("sesionUsuario").textContent = sesion.username;
+  document.getElementById("sesionRol").textContent = sesion.rol;
+  cargarTabActiva();
+}
+
+function mostrarLogin() {
+  document.getElementById("vistaApp").hidden = true;
+  document.getElementById("sesionInfo").hidden = true;
+  document.getElementById("vistaLogin").hidden = false;
+  document.getElementById("authPassword").value = "";
+  ocultarError("errAuth");
+  document.getElementById("authUsername").focus();
+}
+
+let modoAuth = "login";   // "login" | "register"
+
+function cambiarModoAuth(modo) {
+  modoAuth = modo;
+  const registro = modo === "register";
+  document.getElementById("authTitulo").textContent     = registro ? "Crear usuario" : "Iniciar sesión";
+  document.getElementById("authSubtitulo").textContent  = registro ? "Registrate y entrás directamente al sistema" : "Ingresá con tu usuario para usar el sistema";
+  document.getElementById("btnAuth").textContent        = registro ? "Registrarme" : "Ingresar";
+  document.getElementById("authCambioTexto").textContent = registro ? "¿Ya tenés usuario?" : "¿No tenés usuario?";
+  document.getElementById("authCambioLink").textContent = registro ? "Iniciá sesión" : "Registrate";
+  document.getElementById("grupoRol").hidden = !registro;
+  document.getElementById("authPassword").autocomplete = registro ? "new-password" : "current-password";
+  ocultarError("errAuth");
+}
+
+async function enviarAuth(e) {
+  e.preventDefault();
+  ocultarError("errAuth");
+  const username = document.getElementById("authUsername").value.trim();
+  const password = document.getElementById("authPassword").value;
+  if (!username || !password) {
+    mostrarError("errAuth", "Completá usuario y contraseña.");
+    return;
+  }
+  const body = { username, password };
+  if (modoAuth === "register") body.rol = document.getElementById("authRol").value;
+
+  const btn = document.getElementById("btnAuth");
+  btn.disabled = true;
+  try {
+    const data = await apiFetch(`${AUTH}/${modoAuth}`, { method: "POST", body: JSON.stringify(body), publico: true });
+    iniciarSesion(data.token);
+    toast(modoAuth === "register" ? `Usuario ${sesion.username} creado.` : `Sesión iniciada como ${sesion.username}.`);
+    cambiarModoAuth("login");
+  } catch (err) {
+    mostrarError("errAuth", err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ═══════════════════════════════════ FETCH HELPERS ════════════════════════════
+   options.publico = true: login/registro (sin token, y un 401 es "credenciales incorrectas", no sesión vencida). */
 async function apiFetch(url, options = {}) {
+  const { publico = false, ...fetchOptions } = options;
+  const headers = { "Content-Type": "application/json", ...fetchOptions.headers };
+  if (!publico) {
+    if (!sesionVigente(sesion)) {
+      const msg = "Tu sesión venció. Iniciá sesión nuevamente.";
+      cerrarSesion(msg);
+      throw new Error(msg);
+    }
+    headers.Authorization = `Bearer ${sesion.token}`;
+  }
+
   let res;
   try {
-    res = await fetch(url, {
-      headers: { "Content-Type": "application/json", ...options.headers },
-      ...options
-    });
+    res = await fetch(url, { ...fetchOptions, headers });
   } catch (e) {
     throw new Error("No se pudo conectar con el API Gateway (http://localhost:8080). ¿Está levantado?");
+  }
+  if (res.status === 401 && !publico) {
+    // El gateway rechazó el token (vencido, firmado con otra clave, alterado): sin body
+    const msg = "Tu sesión no es válida o venció. Iniciá sesión nuevamente.";
+    cerrarSesion(msg);
+    throw new Error(msg);
   }
   if (res.status === 204) return null;
 
@@ -1164,11 +1339,32 @@ async function eliminarTurno(id) {
 /* ════════════════════════════════════════════════════════════════════════════════
    CARGA INICIAL — al activar cada tab carga sus datos
 ════════════════════════════════════════════════════════════════════════════════ */
-document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("gatewayInfo").textContent = `API Gateway: ${API.startsWith("/") ? location.origin + API : API}`;
+function cargarTabActiva() {
+  const activa = document.querySelector("#mainTabs .nav-link.active")?.getAttribute("data-bs-target");
+  if (activa === "#tabMascotas")          cargarMascotas();
+  else if (activa === "#tabVeterinarios") cargarVeterinarios();
+  else if (activa === "#tabTurnos")       cargarTurnos();
+  else                                    cargarDuenios();
+}
 
-  // Carga inmediata de dueños (tab activa por defecto)
-  cargarDuenios();
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("gatewayInfo").textContent = `API Gateway: ${GATEWAY || location.origin}`;
+
+  document.getElementById("formAuth").addEventListener("submit", enviarAuth);
+  document.getElementById("authCambioLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    cambiarModoAuth(modoAuth === "login" ? "register" : "login");
+  });
+
+  // Sesión guardada de una visita anterior: si sigue vigente se entra directo (y carga la tab activa)
+  const guardada = leerToken(tokenGuardado() || "");
+  if (sesionVigente(guardada)) {
+    sesion = guardada;
+    mostrarApp();
+  } else {
+    borrarToken();
+    mostrarLogin();
+  }
 
   document.querySelectorAll('[data-bs-toggle="tab"]').forEach(btn => {
     btn.addEventListener("shown.bs.tab", (e) => {

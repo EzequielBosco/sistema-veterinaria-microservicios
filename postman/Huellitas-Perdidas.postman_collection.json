@@ -2,11 +2,17 @@
   "info": {
     "_postman_id": "8f3c2a1e-5b7d-4c9e-a1f2-3d4e5f6a7b8c",
     "name": "Huellitas Perdidas · Microservicios",
-    "description": "Endpoints del sistema veterinario en microservicios.\n\n**Requisito:** todo el sistema levantado en orden: config-server → eureka-server → ms-duenio, ms-mascota, ms-veterinario, ms-turno → api-gateway (y esperar ~30 s a que se registren en Eureka).\n\n**Todas las llamadas de negocio pasan por el API Gateway** (`{{gateway}}` = http://localhost:8080). La carpeta *Infraestructura* consulta directo a Eureka, Config Server y Actuator.\n\n**Uso:** se puede ejecutar completa con el *Collection Runner*: las carpetas están en orden (crear → consultar → actualizar → errores → limpiar). Los IDs creados se guardan en variables de la colección y el DNI, email, matrícula y fecha del turno se generan al azar en cada corrida para no chocar con datos existentes. Cada request tiene un test que valida el código HTTP esperado.",
+    "description": "Endpoints del sistema veterinario en microservicios.\n\n**Requisito:** todo el sistema levantado en orden: config-server → eureka-server → ms-auth, ms-duenio, ms-mascota, ms-veterinario, ms-turno → api-gateway (y esperar ~30 s a que se registren en Eureka).\n\n**Todas las llamadas de negocio pasan por el API Gateway** (`{{gateway}}` = http://localhost:8080). La carpeta *Infraestructura* consulta directo a Eureka, Config Server y Actuator.\n\n**Autenticación (JWT):** el gateway responde 401 a cualquier `/api/**` sin `Authorization: Bearer <token>`. La colección usa auth *Bearer Token* con `{{token}}`, que se completa solo al ejecutar *Registrar usuario* o *Login* de la carpeta 0. Las requests de `/auth/**` no mandan token (son públicas).\n\n**Uso:** se puede ejecutar completa con el *Collection Runner*: las carpetas están en orden (autenticarse → crear → consultar → actualizar → errores → limpiar). Los IDs creados se guardan en variables de la colección y el usuario, DNI, email, matrícula y fecha del turno se generan al azar en cada corrida para no chocar con datos existentes. Cada request tiene un test que valida el código HTTP esperado.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
   },
   "variable": [
     { "key": "gateway", "value": "http://localhost:8080" },
+    { "key": "token", "value": "" },
+    { "key": "username", "value": "" },
     { "key": "eureka", "value": "http://localhost:8761" },
     { "key": "configServer", "value": "http://localhost:8888" },
     { "key": "msTurno", "value": "http://localhost:8084" },
@@ -21,6 +27,126 @@
     { "key": "fechaTurno", "value": "" }
   ],
   "item": [
+    {
+      "name": "0. Autenticación (ms-auth · JWT)",
+      "description": "Escenarios de verificación del Sprint 14. `/auth/**` es público; todo `/api/**` exige `Authorization: Bearer <token>` y el gateway responde 401 sin llegar al microservicio. *Registrar usuario* y *Login* guardan el token en `{{token}}`, que usan todas las carpetas siguientes.",
+      "item": [
+        {
+          "name": "Escenario 1 · Registrar usuario → 200 + token",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// Username único en cada corrida (ms-auth no permite duplicados)",
+                "pm.collectionVariables.set(\"username\", `jorge${Math.floor(Math.random() * 1000000)}`);"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                "const token = pm.response.json().token;",
+                "pm.test(\"Devuelve un JWT (Header.Payload.Signature)\", () => pm.expect(token.split(\".\")).to.have.lengthOf(3));",
+                "pm.collectionVariables.set(\"token\", token);"
+              ] }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"1234\",\n  \"rol\": \"ADMIN\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/auth/register", "host": ["{{gateway}}"], "path": ["auth", "register"] }
+          }
+        },
+        {
+          "name": "Escenario 2 · Login → 200 + token",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+            "const token = pm.response.json().token;",
+            "pm.test(\"El payload tiene el usuario y el rol\", () => {",
+            "  const payload = JSON.parse(atob(token.split(\".\")[1].replace(/-/g, \"+\").replace(/_/g, \"/\")));",
+            "  pm.expect(payload.sub).to.eql(pm.collectionVariables.get(\"username\"));",
+            "  pm.expect(payload.rol).to.eql(\"ADMIN\");",
+            "});",
+            "pm.collectionVariables.set(\"token\", token);"
+          ] } }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"1234\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/auth/login", "host": ["{{gateway}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Escenario 3 · Petición autenticada → 200",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+            "pm.test(\"Devuelve la lista de mascotas\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+          ] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{gateway}}/api/mascotas", "host": ["{{gateway}}"], "path": ["api", "mascotas"] } }
+        },
+        {
+          "name": "Escenario 4 · Petición sin token → 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"401 Unauthorized (el gateway rechaza antes de llegar a ms-mascota)\", () => pm.response.to.have.status(401));"
+          ] } }],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "header": [], "url": { "raw": "{{gateway}}/api/mascotas", "host": ["{{gateway}}"], "path": ["api", "mascotas"] } }
+        },
+        {
+          "name": "Escenario 5 · Token inválido → 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));"
+          ] } }],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "eyJhbGcTokenFalso", "type": "string" }] },
+            "method": "GET", "header": [], "url": { "raw": "{{gateway}}/api/mascotas", "host": ["{{gateway}}"], "path": ["api", "mascotas"] }
+          }
+        },
+        {
+          "name": "Login con contraseña incorrecta → 401",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));",
+            "pm.test(\"Mismo mensaje que con un usuario inexistente\", () => pm.expect(pm.response.json().mensaje).to.eql(\"Usuario o contrasena incorrectos\"));"
+          ] } }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"incorrecta\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/auth/login", "host": ["{{gateway}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Registrar usuario duplicado → 409",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));"
+          ] } }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"otra\",\n  \"rol\": \"VET\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/auth/register", "host": ["{{gateway}}"], "path": ["auth", "register"] }
+          }
+        },
+        {
+          "name": "Registrar con rol inexistente → 400",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+            "pm.test(\"Indica los roles válidos\", () => pm.expect(pm.response.json().mensaje).to.include(\"RECEPCIONISTA\"));"
+          ] } }],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"rol-invalido\",\n  \"password\": \"1234\",\n  \"rol\": \"DIRECTOR\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/auth/register", "host": ["{{gateway}}"], "path": ["auth", "register"] }
+          }
+        }
+      ]
+    },
     {
       "name": "1. Dueños (ms-duenio)",
       "item": [
@@ -468,9 +594,9 @@
           "name": "Eureka · servicios registrados",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
             "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
-            "pm.test(\"Están registrados los 4 servicios y el gateway\", () => {",
+            "pm.test(\"Están registrados los 5 servicios y el gateway\", () => {",
             "  const nombres = pm.response.json().applications.application.map(a => a.name);",
-            "  [\"MS-DUENIO\", \"MS-MASCOTA\", \"MS-VETERINARIO\", \"MS-TURNO\", \"API-GATEWAY\"].forEach(n => pm.expect(nombres).to.include(n));",
+            "  [\"MS-AUTH\", \"MS-DUENIO\", \"MS-MASCOTA\", \"MS-VETERINARIO\", \"MS-TURNO\", \"API-GATEWAY\"].forEach(n => pm.expect(nombres).to.include(n));",
             "});"
           ] } }],
           "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": { "raw": "{{eureka}}/eureka/apps", "host": ["{{eureka}}"], "path": ["eureka", "apps"] } }
@@ -487,9 +613,9 @@
           "name": "Gateway · rutas activas",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
             "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
-            "pm.test(\"Tiene las 4 rutas configuradas\", () => {",
+            "pm.test(\"Tiene las 5 rutas configuradas\", () => {",
             "  const ids = pm.response.json().map(r => r.route_id);",
-            "  [\"ms-duenio\", \"ms-mascota\", \"ms-veterinario\", \"ms-turno\"].forEach(id => pm.expect(ids).to.include(id));",
+            "  [\"ms-auth\", \"ms-duenio\", \"ms-mascota\", \"ms-veterinario\", \"ms-turno\"].forEach(id => pm.expect(ids).to.include(id));",
             "});"
           ] } }],
           "request": { "method": "GET", "header": [], "url": { "raw": "{{gateway}}/actuator/gateway/routes", "host": ["{{gateway}}"], "path": ["actuator", "gateway", "routes"] } }
