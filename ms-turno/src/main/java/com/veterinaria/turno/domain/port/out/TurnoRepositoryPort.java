@@ -8,7 +8,16 @@ import java.util.List;
 
 /** Puerto de salida: contrato de persistencia de Turno. */
 public interface TurnoRepositoryPort {
-    List<Turno> buscarTodos();
+    /**
+     * Una pagina de turnos ordenados por fecha ascendente (y por hora e id dentro de la misma fecha).
+     * La pagina y el orden los resuelve la consulta a la base: no se traen todos los turnos a memoria.
+     * pagina empieza en 0.
+     */
+    List<Turno> buscarPagina(int pagina, int tamanio);
+
+    /** Cantidad total de turnos (no la de una pagina). */
+    long contarTodos();
+
     Turno buscarPorId(Long id);
     List<Turno> buscarPorVeterinarioYFecha(Long veterinarioId, LocalDate fecha);
     List<Turno> buscarPorVeterinarioId(Long veterinarioId);

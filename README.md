@@ -321,27 +321,28 @@ rol). Ambas llaman a `/auth/login` o `/auth/register` y entran directo con el to
 
 | Tab | Qué permite | Endpoints que usa |
 |---|---|---|
-| Dueños | Alta, edición y baja | `/api/duenios` |
+| Dueños | Alta, edición y baja (teléfono de 10 a 13 dígitos; se guarda solo con dígitos) | `/api/duenios` |
 | Mascotas | Alta, edición y baja; elegir dueño mostrando su cupo (x/5) | `/api/mascotas`, `/api/duenios` |
 | Veterinarios | Alta, edición, baja y filtro por especialidad | `/api/veterinarios`, `/api/veterinarios/especialidad/{e}` |
-| Turnos | Alta y edición con uno o más veterinarios y su rol, cancelar y eliminar | `/api/turnos`, `PATCH /api/turnos/{id}/cancelar`, `/api/mascotas`, `/api/veterinarios` |
+| Turnos | Listado paginado (10 por página, *Anterior*/*Siguiente* y total), alta y edición con uno o más veterinarios y su rol, cancelar y eliminar | `/api/turnos?page=&size=`, `PATCH /api/turnos/{id}/cancelar`, `/api/mascotas`, `/api/veterinarios` |
 
 - **Nombres de otros servicios:** cada microservicio devuelve solo IDs de los otros contextos (`duenioId`,
   `mascotaId`, `veterinarioId`). El frontend arma los nombres con las listas de cada servicio. Si uno no
   responde, la tabla se muestra igual con el ID (por ejemplo `Dueño #3`).
 - **Errores:** los mensajes de negocio (`mensaje` del `ErrorResponse`) se muestran en el modal o en un aviso:
-  DNI o matrícula duplicados (409), cupo de mascotas (422), turno superpuesto (409), mascota o veterinario
-  inexistente (404) y servicio caído o circuito abierto (503).
+  DNI o matrícula duplicados (409), teléfono inválido (400), cupo de mascotas (422), turno superpuesto o mascota con
+  otro turno ese día (409), mascota o veterinario inexistente (404) y servicio caído o circuito abierto (503).
 - **Cancelar turno** solo aparece en los turnos `PENDIENTE` o `CONFIRMADO`.
 - Al eliminar un dueño con mascotas se avisa que quedan sin dueño: cada servicio tiene su propia base y el borrado
   no se propaga.
 - También se puede abrir fuera del gateway (por ejemplo con Live Server): en ese caso llama a
-  `http://localhost:8080/api`, que tiene CORS habilitado.
+  `http://localhost:8080/api`, que tiene CORS habilitado y expone el header `X-Total-Count` (`exposed-headers`),
+  sin el cual el navegador no lo deja leer desde otro origen.
 
 ## Colección de Postman
 
-`postman/Huellitas-Perdidas.postman_collection.json` (Postman → **Import**). Tiene 58 requests en carpetas
-ordenadas: Autenticación, Dueños, Mascotas, Veterinarios, Turnos, Errores de negocio, Infraestructura y Limpieza.
+`postman/Huellitas-Perdidas.postman_collection.json` (Postman → **Import**). Tiene 79 requests en carpetas
+ordenadas: Autenticación, Dueños, Mascotas, Veterinarios, Turnos, Errores de negocio, Final v3, Infraestructura y Limpieza.
 
 - **Autenticación:** la carpeta 0 tiene los 5 escenarios del Sprint 14 (registro, login, request con token → 200,
   sin token → 401, token inválido → 401) y los errores de login y registro. *Registrar usuario* y *Login* guardan
@@ -352,6 +353,58 @@ ordenadas: Autenticación, Dueños, Mascotas, Veterinarios, Turnos, Errores de n
 - Se puede ejecutar completa con el **Collection Runner**: los IDs creados se guardan en variables de la colección,
   el DNI, email, matrícula y fecha del turno se generan al azar en cada corrida, y la última carpeta borra lo creado.
 - Cada request tiene tests que validan el código HTTP esperado (incluidos los errores 400, 404, 409 y 422).
+- **Final v3:** la carpeta 6 tiene los criterios de aceptación de los tres cambios del examen (ver
+  [Final v3](#final-v3-cambios-de-lógica)); valida también los mensajes, el `X-Total-Count` y el orden por fecha.
+
+## Final v3: cambios de lógica
+
+Los tres cambios del *Sprint de Modificación v3* (examen final). No agregan módulos, entidades, tablas ni
+dependencias: solo cambian lógica existente.
+
+### Cambio 1: teléfono del dueño con formato válido (ms-duenio, dominio)
+
+- La regla vive en la entidad: `Duenio.validarTelefono()` descarta espacios, guiones y paréntesis y exige
+  solo dígitos, de 10 a 13. Si es válido deja el teléfono limpio (`"11 4567-8901"` → `"1145678901"`); si es nulo,
+  vacío o inválido lanza `BadRequestException("El teléfono debe tener entre 10 y 13 dígitos numéricos.")` → **400**.
+- La invoca el caso de uso (`DuenioServiceImpl.registrar` y `actualizar`) antes de consultar la base: un teléfono
+  inválido no llega a la validación de duplicados. Se aplica también al PUT para que la regla no se pueda saltear.
+- `DuenioRequest.telefono` ya no tiene `@NotBlank` ni `@Pattern`: si no, Bean Validation respondía antes con otro
+  mensaje y la regla quedaba en el adaptador.
+- `BadRequestException` es la excepción de validación del proyecto (ms-turno y ms-mascota ya la tenían). ms-duenio
+  no tenía ninguna; como los microservicios no comparten código ni pueden depender entre sí, tiene su propia copia,
+  igual que pasa con `DuenioNotFoundException` o `MascotaNotFoundException`. El `GlobalExceptionHandler` la mapea a 400.
+- Un `+` (ej. `+54 11 ...`) no es un carácter de formato: el teléfono se rechaza.
+
+### Cambio 2: una mascota no puede tener dos turnos el mismo día (ms-turno, aplicación)
+
+- `TurnoServiceImpl` valida la regla justo antes de `guardar`, después de las demás validaciones (así, un request
+  que ya fallaba por otra regla sigue devolviendo el mismo error).
+- Consulta de existencia derivada del nombre, sin SQL escrito ni traer turnos a memoria:
+  `existsByMascotaIdAndFechaAndEstadoNot(mascotaId, fecha, CANCELADO)` → `SELECT ... WHERE id_mascota=? AND fecha=?
+  AND estado<>? LIMIT 1`. El puerto la expone como `existePorMascotaYFechaExcluyendoEstado`.
+- Si existe → `MascotaConTurnoEnFechaException("La mascota ya tiene un turno asignado para ese día")` → **409**.
+- **Los turnos `CANCELADO` no cuentan**, igual que en la superposición: si no, cancelar un turno no dejaría sacar otro
+  ese día.
+- También en el PUT, si cambia la mascota o la fecha (si no cambian, el turno editado no agrega un segundo turno ese
+  día y la consulta lo encontraría a él mismo).
+- Es por mascota y por fecha: otra mascota del mismo dueño ese día, o la misma mascota otro día, sí pueden.
+
+### Cambio 3: listado de turnos paginado con total en el header (ms-turno, adaptador)
+
+- `TurnoController` lee `page` y `size` (por defecto 0 y 10), rechaza `page < 0` o `size < 1` con
+  `BadRequestException("Parámetros de paginación inválidos")` → **400**, y recorta `size` a 50 sin error. Los valores
+  por defecto y el tope son decisión del adaptador de entrada.
+- La página y el orden se resuelven en la base con Spring Data: `findAllByOrderByFechaAscHoraAscIdAsc(Pageable)` →
+  `ORDER BY fecha, hora, id_turno LIMIT ?, ?`. El `id` desempata los turnos con la misma fecha y hora: sin un orden
+  total, un turno podría repetirse o saltearse entre páginas.
+- **El total sale de una consulta aparte** (`count()`), no de un `Page` del repositorio: los puertos del dominio son
+  interfaces Java puras (sin tipos de Spring como `Page`/`Pageable`), y la consigna no permite crear una clase nueva
+  para devolver lista + total. El costo es prácticamente el mismo: un `Page` también ejecuta una consulta de conteo
+  (salvo cuando puede deducir el total de la propia página). Por eso el método de Spring Data devuelve `List` (sin
+  conteo) y el total lo da `contarTodos()`.
+- El cuerpo sigue siendo la lista de `TurnoResponse`; el total va en el header `X-Total-Count`.
+- La agenda (`?veterinarioId=&fecha=`) no cambia: devuelve todos los turnos de ese día, sin paginar.
+- No se usa `JOIN FETCH` de las participaciones: con una colección y paginación, Hibernate paginaría en memoria.
 
 ## Endpoints
 
@@ -373,8 +426,8 @@ Todos los endpoints de abajo (`/api/**`) exigen el header `Authorization: Bearer
 | GET | `/api/duenios/cedula/{cedula}` | Buscar por cédula/DNI |
 | GET | `/api/duenios/email/{email}` | Buscar por email |
 | GET | `/api/duenios/search?nombre=&apellido=` | Buscar por nombre y apellido |
-| POST | `/api/duenios` | Crear (409 si email o cédula duplicados) |
-| PUT | `/api/duenios/{id}` | Actualizar |
+| POST | `/api/duenios` | Crear (400 si el teléfono no tiene de 10 a 13 dígitos; 409 si email o cédula duplicados) |
+| PUT | `/api/duenios/{id}` | Actualizar (misma regla de teléfono) |
 | DELETE | `/api/duenios/{id}` | Eliminar |
 
 ### ms-mascota (`/api/mascotas`)
@@ -403,21 +456,22 @@ Todos los endpoints de abajo (`/api/**`) exigen el header `Authorization: Bearer
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/turnos` | Listar todos |
-| GET | `/api/turnos?veterinarioId=&fecha=` | Agenda de un veterinario en una fecha (ambos parámetros) |
+| GET | `/api/turnos?page=&size=` | Listar paginado, ordenado por fecha. `page` desde 0 (por defecto 0), `size` por defecto 10 y máximo 50 (si se pide más se devuelven 50). Header `X-Total-Count` con el total. 400 si `page < 0` o `size < 1` |
+| GET | `/api/turnos?veterinarioId=&fecha=` | Agenda de un veterinario en una fecha (ambos parámetros; no se pagina) |
 | GET | `/api/turnos/{id}` | Buscar por ID |
 | GET | `/api/turnos/{id}/veterinarios` | Veterinarios del turno con su rol |
 | GET | `/api/turnos/veterinario/{veterinarioId}` | Turnos de un veterinario con su rol |
 | GET | `/api/turnos/mascota/{mascotaId}` | Historial de turnos de una mascota |
-| POST | `/api/turnos` | Crear (404 si la mascota o algún veterinario no existen; 503 si esos servicios no responden) |
+| POST | `/api/turnos` | Crear (404 si la mascota o algún veterinario no existen; 409 si se superpone o si la mascota ya tiene turno ese día; 503 si esos servicios no responden) |
 | PUT | `/api/turnos/{id}` | Actualizar (reemplaza los veterinarios asignados; mismas validaciones que el POST) |
 | PATCH | `/api/turnos/{id}/cancelar` | Cancelar (422 si ya está `CANCELADO`, `ATENDIDO` o `AUSENTE`) |
 | DELETE | `/api/turnos/{id}` | Eliminar |
 
 Reglas de turnos: fecha y hora futuras, duración mínima de 10 minutos, al menos un veterinario,
 exactamente uno con rol `PRINCIPAL`, sin veterinarios repetidos y sin superposición horaria
-para un mismo veterinario (409). Los turnos cancelados no cuentan para la superposición:
-cancelar un turno libera el horario de sus veterinarios.
+para un mismo veterinario (409), y una mascota no puede tener dos turnos el mismo día, con ningún
+veterinario (409). Los turnos cancelados no cuentan para ninguna de las dos reglas: cancelar un turno libera el
+horario de sus veterinarios y el día de la mascota.
 
 ## Arquitectura
 

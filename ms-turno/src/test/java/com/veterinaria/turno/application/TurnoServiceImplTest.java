@@ -281,6 +281,21 @@ class TurnoServiceImplTest {
     }
 
     @Test
+    void listarPagina_delegaPaginaYTamanioEnElRepositorio() {
+        Turno turno = crearTurno(LocalTime.of(10, 0), 30);
+        when(turnoRepository.buscarPagina(1, 5)).thenReturn(List.of(turno));
+
+        assertThat(turnoService.listarPagina(1, 5)).containsExactly(turno);
+    }
+
+    @Test
+    void contarTodos_devuelveElTotalDelRepositorio() {
+        when(turnoRepository.contarTodos()).thenReturn(42L);
+
+        assertThat(turnoService.contarTodos()).isEqualTo(42L);
+    }
+
+    @Test
     void actualizar_cuandoNoExiste_lanzaTurnoNotFoundException() {
         Turno cambios = crearTurno(LocalTime.of(10, 0), 30);
         cambios.agregarParticipacion(2L, RolVeterinario.PRINCIPAL);

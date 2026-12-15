@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f3c2a1e-5b7d-4c9e-a1f2-3d4e5f6a7b8c",
     "name": "Huellitas Perdidas · Microservicios",
-    "description": "Endpoints del sistema veterinario en microservicios.\n\n**Requisito:** todo el sistema levantado en orden: config-server → eureka-server → ms-auth, ms-duenio, ms-mascota, ms-veterinario, ms-turno → api-gateway (y esperar ~30 s a que se registren en Eureka).\n\n**Todas las llamadas de negocio pasan por el API Gateway** (`{{gateway}}` = http://localhost:8080). La carpeta *Infraestructura* consulta directo a Eureka, Config Server y Actuator.\n\n**Autenticación (JWT):** el gateway responde 401 a cualquier `/api/**` sin `Authorization: Bearer <token>`. La colección usa auth *Bearer Token* con `{{token}}`, que se completa solo al ejecutar *Registrar usuario* o *Login* de la carpeta 0. Las requests de `/auth/**` no mandan token (son públicas).\n\n**Uso:** se puede ejecutar completa con el *Collection Runner*: las carpetas están en orden (autenticarse → crear → consultar → actualizar → errores → limpiar). Los IDs creados se guardan en variables de la colección y el usuario, DNI, email, matrícula y fecha del turno se generan al azar en cada corrida para no chocar con datos existentes. Cada request tiene un test que valida el código HTTP esperado.",
+    "description": "Endpoints del sistema veterinario en microservicios.\n\n**Requisito:** todo el sistema levantado en orden: config-server → eureka-server → ms-auth, ms-duenio, ms-mascota, ms-veterinario, ms-turno → api-gateway (y esperar ~30 s a que se registren en Eureka).\n\n**Todas las llamadas de negocio pasan por el API Gateway** (`{{gateway}}` = http://localhost:8080). La carpeta *Infraestructura* consulta directo a Eureka, Config Server y Actuator.\n\n**Autenticación (JWT):** el gateway responde 401 a cualquier `/api/**` sin `Authorization: Bearer <token>`. La colección usa auth *Bearer Token* con `{{token}}`, que se completa solo al ejecutar *Registrar usuario* o *Login* de la carpeta 0. Las requests de `/auth/**` no mandan token (son públicas).\n\n**Uso:** se puede ejecutar completa con el *Collection Runner*: las carpetas están en orden (autenticarse → crear → consultar → actualizar → errores → limpiar). Los IDs creados se guardan en variables de la colección y el usuario, DNI, email, matrícula y fecha del turno se generan al azar en cada corrida para no chocar con datos existentes. Cada request tiene un test que valida el código HTTP esperado.\n\n**Final v3:** la carpeta *6. Final v3* tiene los criterios de aceptación de los 3 cambios (teléfono del dueño, un turno por día por mascota y listado de turnos paginado con `X-Total-Count`).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -24,7 +24,19 @@
     { "key": "cedula", "value": "" },
     { "key": "email", "value": "" },
     { "key": "matricula", "value": "" },
-    { "key": "fechaTurno", "value": "" }
+    { "key": "fechaTurno", "value": "" },
+    { "key": "duenioV3Id", "value": "" },
+    { "key": "cedulaV3", "value": "" },
+    { "key": "matriculaV3", "value": "" },
+    { "key": "veterinario2Id", "value": "" },
+    { "key": "mascota2Id", "value": "" },
+    { "key": "fechaV3", "value": "" },
+    { "key": "fechaV3OtroDia", "value": "" },
+    { "key": "turnoV3Id", "value": "" },
+    { "key": "turnoV3Mascota2Id", "value": "" },
+    { "key": "turnoV3OtroDiaId", "value": "" },
+    { "key": "totalTurnos", "value": "" },
+    { "key": "primerosTurnos", "value": "" }
   ],
   "item": [
     {
@@ -166,6 +178,7 @@
               "listen": "test",
               "script": { "type": "text/javascript", "exec": [
                 "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.test(\"Teléfono guardado solo con dígitos\", () => pm.expect(pm.response.json().telefono).to.eql(\"1145678901\"));",
                 "pm.collectionVariables.set(\"duenioId\", pm.response.json().id);"
               ] }
             }
@@ -173,7 +186,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Juan\",\n  \"apellido\": \"Perez\",\n  \"cedula\": \"{{cedula}}\",\n  \"telefono\": \"+54 11 1234-5678\",\n  \"email\": \"{{email}}\"\n}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Juan\",\n  \"apellido\": \"Perez\",\n  \"cedula\": \"{{cedula}}\",\n  \"telefono\": \"11 4567-8901\",\n  \"email\": \"{{email}}\"\n}", "options": { "raw": { "language": "json" } } },
             "url": { "raw": "{{gateway}}/api/duenios", "host": ["{{gateway}}"], "path": ["api", "duenios"] }
           }
         },
@@ -588,7 +601,338 @@
       ]
     },
     {
-      "name": "6. Infraestructura (Eureka, Config Server, Gateway, Actuator)",
+      "name": "6. Final v3 · Cambios de lógica",
+      "description": "Criterios de aceptación del Sprint de Modificación v3 (examen final). Cambio 1: teléfono del dueño de 10 a 13 dígitos, se guarda limpio (ms-duenio, regla en el dominio). Cambio 2: una mascota no puede tener dos turnos el mismo día, con ningún veterinario (ms-turno, caso de uso; 409). Cambio 3: GET /api/turnos paginado (page, size: por defecto 0 y 10, máximo 50), ordenado por fecha y con el total en el header X-Total-Count (ms-turno, adaptador web). Usa el dueño, la mascota y el veterinario creados en las carpetas 1 a 3.",
+      "item": [
+        {
+          "name": "Cambio 1 · Teléfono \"11 4567-8901\" → 201 y se guarda \"1145678901\"",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "const n = Math.floor(Math.random() * 90000000) + 10000000;",
+                "pm.collectionVariables.set(\"cedulaV3\", String(n));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.test(\"Se guarda solo con dígitos\", () => pm.expect(pm.response.json().telefono).to.eql(\"1145678901\"));",
+                "pm.collectionVariables.set(\"duenioV3Id\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Laura\",\n  \"apellido\": \"Telefono\",\n  \"cedula\": \"{{cedulaV3}}\",\n  \"telefono\": \"11 4567-8901\",\n  \"email\": null\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/duenios", "host": ["{{gateway}}"], "path": ["api", "duenios"] }
+          }
+        },
+        {
+          "name": "Cambio 1 · Teléfono \"12345\" → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// DNI y email al azar: si el telefono pasara la validacion, no chocaria con otro dueño",
+                "const n = Math.floor(Math.random() * 90000000) + 10000000;",
+                "pm.variables.set(\"cedulaTmp\", String(n));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                "pm.test(\"Mensaje: El teléfono debe tener entre 10 y 13 dígitos numéricos.\", () => pm.expect(pm.response.json().mensaje).to.eql(\"El teléfono debe tener entre 10 y 13 dígitos numéricos.\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Laura\",\n  \"apellido\": \"Telefono\",\n  \"cedula\": \"{{cedulaTmp}}\",\n  \"telefono\": \"12345\",\n  \"email\": null\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/duenios", "host": ["{{gateway}}"], "path": ["api", "duenios"] }
+          }
+        },
+        {
+          "name": "Cambio 1 · Teléfono \"11-abcd-8901\" → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// DNI y email al azar: si el telefono pasara la validacion, no chocaria con otro dueño",
+                "const n = Math.floor(Math.random() * 90000000) + 10000000;",
+                "pm.variables.set(\"cedulaTmp\", String(n));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                "pm.test(\"Mensaje: El teléfono debe tener entre 10 y 13 dígitos numéricos.\", () => pm.expect(pm.response.json().mensaje).to.eql(\"El teléfono debe tener entre 10 y 13 dígitos numéricos.\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Laura\",\n  \"apellido\": \"Telefono\",\n  \"cedula\": \"{{cedulaTmp}}\",\n  \"telefono\": \"11-abcd-8901\",\n  \"email\": null\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/duenios", "host": ["{{gateway}}"], "path": ["api", "duenios"] }
+          }
+        },
+        {
+          "name": "Cambio 1 · Sin teléfono → 400",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// DNI y email al azar: si el telefono pasara la validacion, no chocaria con otro dueño",
+                "const n = Math.floor(Math.random() * 90000000) + 10000000;",
+                "pm.variables.set(\"cedulaTmp\", String(n));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                "pm.test(\"Mensaje: El teléfono debe tener entre 10 y 13 dígitos numéricos.\", () => pm.expect(pm.response.json().mensaje).to.eql(\"El teléfono debe tener entre 10 y 13 dígitos numéricos.\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Laura\",\n  \"apellido\": \"Telefono\",\n  \"cedula\": \"{{cedulaTmp}}\",\n  \"email\": null\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/duenios", "host": ["{{gateway}}"], "path": ["api", "duenios"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Crear un segundo veterinario",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set(\"matriculaV3\", `MV3-${Math.floor(Math.random() * 1000000)}`);"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.collectionVariables.set(\"veterinario2Id\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Pedro\",\n  \"apellido\": \"Gomez\",\n  \"telefono\": \"1188776655\",\n  \"email\": null,\n  \"matricula\": \"{{matriculaV3}}\",\n  \"especialidad\": \"Clinica\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/veterinarios", "host": ["{{gateway}}"], "path": ["api", "veterinarios"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Crear otra mascota del mismo dueño",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.test(\"Mismo dueño que la primera mascota\", () => pm.expect(pm.response.json().duenioId).to.eql(Number(pm.collectionVariables.get(\"duenioId\"))));",
+                "pm.collectionVariables.set(\"mascota2Id\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Michi\",\n  \"especie\": \"Gato\",\n  \"raza\": \"Siames\",\n  \"color\": \"Blanco\",\n  \"sexo\": \"HEMBRA\",\n  \"fechaNacimiento\": \"2021-05-20\",\n  \"duenioId\": {{duenioId}}\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/mascotas", "host": ["{{gateway}}"], "path": ["api", "mascotas"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Mascota sin turnos ese día → 201",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// Día al azar más allá de {{fechaTurno}} (30 a 330 días): la mascota no tiene turnos ese día",
+                "const d = new Date();",
+                "d.setDate(d.getDate() + 400 + Math.floor(Math.random() * 300));",
+                "pm.collectionVariables.set(\"fechaV3\", d.toISOString().slice(0, 10));",
+                "d.setDate(d.getDate() + 1);",
+                "pm.collectionVariables.set(\"fechaV3OtroDia\", d.toISOString().slice(0, 10));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.collectionVariables.set(\"turnoV3Id\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fecha\": \"{{fechaV3}}\",\n  \"hora\": \"09:00\",\n  \"motivo\": \"Control (final v3)\",\n  \"duracionMinutos\": 30,\n  \"mascotaId\": {{mascotaId}},\n  \"veterinarios\": [\n    {\n      \"veterinarioId\": {{veterinarioId}},\n      \"rol\": \"PRINCIPAL\"\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/turnos", "host": ["{{gateway}}"], "path": ["api", "turnos"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Misma mascota, mismo día, otro veterinario → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));",
+                "pm.test(\"Mensaje: La mascota ya tiene un turno asignado para ese día\", () => pm.expect(pm.response.json().mensaje).to.eql(\"La mascota ya tiene un turno asignado para ese día\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fecha\": \"{{fechaV3}}\",\n  \"hora\": \"12:00\",\n  \"motivo\": \"Segundo turno del día\",\n  \"duracionMinutos\": 30,\n  \"mascotaId\": {{mascotaId}},\n  \"veterinarios\": [\n    {\n      \"veterinarioId\": {{veterinario2Id}},\n      \"rol\": \"PRINCIPAL\"\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/turnos", "host": ["{{gateway}}"], "path": ["api", "turnos"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Otra mascota del mismo dueño, mismo día → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.collectionVariables.set(\"turnoV3Mascota2Id\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fecha\": \"{{fechaV3}}\",\n  \"hora\": \"12:00\",\n  \"motivo\": \"La regla es por mascota\",\n  \"duracionMinutos\": 30,\n  \"mascotaId\": {{mascota2Id}},\n  \"veterinarios\": [\n    {\n      \"veterinarioId\": {{veterinario2Id}},\n      \"rol\": \"PRINCIPAL\"\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/turnos", "host": ["{{gateway}}"], "path": ["api", "turnos"] }
+          }
+        },
+        {
+          "name": "Cambio 2 · Misma mascota, otro día → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                "pm.collectionVariables.set(\"turnoV3OtroDiaId\", pm.response.json().id);"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fecha\": \"{{fechaV3OtroDia}}\",\n  \"hora\": \"09:00\",\n  \"motivo\": \"La regla es por fecha\",\n  \"duracionMinutos\": 30,\n  \"mascotaId\": {{mascotaId}},\n  \"veterinarios\": [\n    {\n      \"veterinarioId\": {{veterinarioId}},\n      \"rol\": \"PRINCIPAL\"\n    }\n  ]\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{gateway}}/api/turnos", "host": ["{{gateway}}"], "path": ["api", "turnos"] }
+          }
+        },
+        {
+          "name": "Cambio 3 · Sin parámetros → hasta 10 turnos y X-Total-Count",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                "pm.test(\"Trae el header X-Total-Count\", () => pm.expect(pm.response.headers.has(\"X-Total-Count\")).to.be.true);",
+                "const turnos = pm.response.json();",
+                "const total = Number(pm.response.headers.get(\"X-Total-Count\"));",
+                "pm.test(\"Página 0 de tamaño 10 por defecto\", () => pm.expect(turnos.length).to.eql(Math.min(10, total)));",
+                "const claves = turnos.map(t => `${t.fecha}T${t.hora}`);",
+                "pm.test(\"Ordenados por fecha ascendente\", () => pm.expect(claves).to.eql([...claves].sort()));",
+                "pm.collectionVariables.set(\"totalTurnos\", total);",
+                "pm.collectionVariables.set(\"primerosTurnos\", JSON.stringify(turnos.map(t => t.id)));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gateway}}/api/turnos", "host": ["{{gateway}}"], "path": ["api", "turnos"] }
+          }
+        },
+        {
+          "name": "Cambio 3 · page=1&size=5 → turnos 6 a 10",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                "const primeros = JSON.parse(pm.collectionVariables.get(\"primerosTurnos\"));",
+                "pm.test(\"Son los turnos 6 a 10 por fecha\", () => pm.expect(pm.response.json().map(t => t.id)).to.eql(primeros.slice(5, 10)));",
+                "pm.test(\"X-Total-Count es el total, no el de la página\", () => pm.expect(Number(pm.response.headers.get(\"X-Total-Count\"))).to.eql(Number(pm.collectionVariables.get(\"totalTurnos\"))));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gateway}}/api/turnos?page=1&size=5", "host": ["{{gateway}}"], "path": ["api", "turnos"], "query": [{"key": "page", "value": "1"}, {"key": "size", "value": "5"}] }
+          }
+        },
+        {
+          "name": "Cambio 3 · size=500 → 200 con 50 como máximo",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"200 OK (pedir de más no es error)\", () => pm.response.to.have.status(200));",
+                "const total = Number(pm.response.headers.get(\"X-Total-Count\"));",
+                "pm.test(\"50 turnos como máximo\", () => pm.expect(pm.response.json().length).to.eql(Math.min(50, total)));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gateway}}/api/turnos?size=500", "host": ["{{gateway}}"], "path": ["api", "turnos"], "query": [{"key": "size", "value": "500"}] }
+          }
+        },
+        {
+          "name": "Cambio 3 · page=-1 → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                "pm.test(\"Mensaje: Parámetros de paginación inválidos\", () => pm.expect(pm.response.json().mensaje).to.eql(\"Parámetros de paginación inválidos\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gateway}}/api/turnos?page=-1", "host": ["{{gateway}}"], "path": ["api", "turnos"], "query": [{"key": "page", "value": "-1"}] }
+          }
+        },
+        {
+          "name": "Cambio 3 · size=0 → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                "pm.test(\"Mensaje: Parámetros de paginación inválidos\", () => pm.expect(pm.response.json().mensaje).to.eql(\"Parámetros de paginación inválidos\"));"
+              ] }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gateway}}/api/turnos?size=0", "host": ["{{gateway}}"], "path": ["api", "turnos"], "query": [{"key": "size", "value": "0"}] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Infraestructura (Eureka, Config Server, Gateway, Actuator)",
       "item": [
         {
           "name": "Eureka · servicios registrados",
@@ -659,7 +1003,7 @@
       ]
     },
     {
-      "name": "7. Limpieza (borra lo creado)",
+      "name": "8. Limpieza (borra lo creado)",
       "description": "Elimina los registros creados por la colección. Cada microservicio tiene su propia BD: se borra en orden (turnos → mascota → veterinario → dueño) para no dejar referencias huérfanas.",
       "item": [
         {
@@ -675,6 +1019,48 @@
             "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
           ] } }],
           "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/turnos/{{turnoSuperposicionId}}", "host": ["{{gateway}}"], "path": ["api", "turnos", "{{turnoSuperposicionId}}"] } }
+        },
+        {
+          "name": "Eliminar turno del cambio 2 (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/turnos/{{turnoV3Id}}", "host": ["{{gateway}}"], "path": ["api", "turnos", "{{turnoV3Id}}"] } }
+        },
+        {
+          "name": "Eliminar turno de la otra mascota (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/turnos/{{turnoV3Mascota2Id}}", "host": ["{{gateway}}"], "path": ["api", "turnos", "{{turnoV3Mascota2Id}}"] } }
+        },
+        {
+          "name": "Eliminar turno del otro día (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/turnos/{{turnoV3OtroDiaId}}", "host": ["{{gateway}}"], "path": ["api", "turnos", "{{turnoV3OtroDiaId}}"] } }
+        },
+        {
+          "name": "Eliminar la otra mascota (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/mascotas/{{mascota2Id}}", "host": ["{{gateway}}"], "path": ["api", "mascotas", "{{mascota2Id}}"] } }
+        },
+        {
+          "name": "Eliminar el segundo veterinario (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/veterinarios/{{veterinario2Id}}", "host": ["{{gateway}}"], "path": ["api", "veterinarios", "{{veterinario2Id}}"] } }
+        },
+        {
+          "name": "Eliminar dueño del cambio 1 (final v3)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test(\"204 No Content\", () => pm.response.to.have.status(204));"
+          ] } }],
+          "request": { "method": "DELETE", "header": [], "url": { "raw": "{{gateway}}/api/duenios/{{duenioV3Id}}", "host": ["{{gateway}}"], "path": ["api", "duenios", "{{duenioV3Id}}"] } }
         },
         {
           "name": "Eliminar mascota",

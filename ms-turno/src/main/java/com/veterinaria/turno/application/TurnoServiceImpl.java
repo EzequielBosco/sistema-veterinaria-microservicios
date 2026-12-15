@@ -46,8 +46,14 @@ public class TurnoServiceImpl implements TurnoService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<Turno> listarTodos() {
-        return turnoRepository.buscarTodos();
+    public List<Turno> listarPagina(int pagina, int tamanio) {
+        return turnoRepository.buscarPagina(pagina, tamanio);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public long contarTodos() {
+        return turnoRepository.contarTodos();
     }
 
     @Override

@@ -349,6 +349,17 @@
             <tbody id="tbodyTurnos"><tr><td colspan="9" class="text-center text-muted py-4">Cargando…</td></tr></tbody>
           </table>
         </div>
+        <!-- Paginación: ms-turno devuelve una página por vez y el total en el header X-Total-Count.
+             hidden en el contenedor: .d-flex (con !important) le ganaría al atributo hidden -->
+        <div id="paginadorTurnos" hidden>
+          <div class="d-flex justify-content-between align-items-center mt-3">
+            <span class="text-muted small" id="infoPaginaTurnos"></span>
+            <div class="btn-group btn-group-sm">
+              <button type="button" class="btn btn-outline-secondary" id="btnTurnosAnterior" onclick="cambiarPaginaTurnos(-1)">‹ Anterior</button>
+              <button type="button" class="btn btn-outline-secondary" id="btnTurnosSiguiente" onclick="cambiarPaginaTurnos(1)">Siguiente ›</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -698,9 +709,10 @@ async function enviarAuth(e) {
 }
 
 /* ═══════════════════════════════════ FETCH HELPERS ════════════════════════════
-   options.publico = true: login/registro (sin token, y un 401 es "credenciales incorrectas", no sesión vencida). */
+   options.publico = true: login/registro (sin token, y un 401 es "credenciales incorrectas", no sesión vencida).
+   options.conTotal = true: listados paginados; devuelve { datos, total } con total leído del header X-Total-Count. */
 async function apiFetch(url, options = {}) {
-  const { publico = false, ...fetchOptions } = options;
+  const { publico = false, conTotal = false, ...fetchOptions } = options;
   const headers = { "Content-Type": "application/json", ...fetchOptions.headers };
   if (!publico) {
     if (!sesionVigente(sesion)) {
@@ -737,6 +749,11 @@ async function apiFetch(url, options = {}) {
       throw new Error(`El servicio no está disponible en este momento (error ${res.status}). Intentá nuevamente en unos segundos.`);
     }
     throw new Error(data?.message || `Error ${res.status}`);
+  }
+  if (conTotal) {
+    // Desde otro origen el header solo es legible si el gateway lo expone (CORS exposed-headers)
+    const total = res.headers.get("X-Total-Count");
+    return { datos: data, total: total !== null ? Number(total) : data.length };
   }
   return data;
 }
@@ -1146,17 +1163,44 @@ async function eliminarVeterinario(id) {
    TURNOS  (ms-turno)
    Cada turno trae mascotaId y la lista de veterinarios (veterinarioId + rol);
    los nombres se resuelven con las listas de ms-mascota y ms-veterinario.
+   El listado es paginado: ms-turno devuelve una página ordenada por fecha y el total en X-Total-Count.
 ════════════════════════════════════════════════════════════════════════════════ */
+const TURNOS_POR_PAGINA = 10;
+let paginaTurnos = 0;
+
 async function cargarTurnos() {
   const [turnos] = await Promise.allSettled([
-    apiFetch(`${API}/turnos`), refrescarMascotas(), refrescarVeterinarios()
+    apiFetch(`${API}/turnos?page=${paginaTurnos}&size=${TURNOS_POR_PAGINA}`, { conTotal: true }),
+    refrescarMascotas(), refrescarVeterinarios()
   ]);
   if (turnos.status === "rejected") {
+    document.getElementById("paginadorTurnos").hidden = true;
     document.getElementById("tbodyTurnos").innerHTML =
       `<tr><td colspan="9" class="text-center text-danger py-3">${esc(turnos.reason.message)}</td></tr>`;
     return;
   }
-  renderTurnos(turnos.value);
+  const { datos, total } = turnos.value;
+  // La página quedó vacía (ej. se eliminó el último turno de la última página): volver a la última con datos
+  if (!datos.length && paginaTurnos > 0 && total > 0) {
+    paginaTurnos = Math.ceil(total / TURNOS_POR_PAGINA) - 1;
+    return cargarTurnos();
+  }
+  renderTurnos(datos);
+  renderPaginadorTurnos(datos.length, total);
+}
+
+function renderPaginadorTurnos(cantidad, total) {
+  document.getElementById("paginadorTurnos").hidden = total === 0;
+  const desde = paginaTurnos * TURNOS_POR_PAGINA;
+  document.getElementById("infoPaginaTurnos").textContent =
+    `Mostrando ${desde + 1}–${desde + cantidad} de ${total} turnos`;
+  document.getElementById("btnTurnosAnterior").disabled = paginaTurnos === 0;
+  document.getElementById("btnTurnosSiguiente").disabled = desde + cantidad >= total;
+}
+
+function cambiarPaginaTurnos(delta) {
+  paginaTurnos = Math.max(0, paginaTurnos + delta);
+  cargarTurnos();
 }
 
 function renderTurnos(lista) {
@@ -1165,9 +1209,8 @@ function renderTurnos(lista) {
     tbody.innerHTML = `<tr><td colspan="9" class="text-center text-muted py-4">Sin turnos registrados.</td></tr>`;
     return;
   }
-  // Más próximos primero
-  const ordenados = [...lista].sort((a, b) => `${a.fecha}T${a.hora}`.localeCompare(`${b.fecha}T${b.hora}`));
-  tbody.innerHTML = ordenados.map(t => {
+  // Ya vienen ordenados por fecha y hora desde ms-turno (el orden lo resuelve la consulta a la base)
+  tbody.innerHTML = lista.map(t => {
     const vets = (t.veterinarios || []).map(v =>
       `<div class="text-nowrap">${htmlRef(refVeterinario(v.veterinarioId))} <span class="badge-rol ${v.rol}">${v.rol}</span></div>`
     ).join("");

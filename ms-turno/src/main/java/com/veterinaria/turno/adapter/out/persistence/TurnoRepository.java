@@ -3,6 +3,8 @@ package com.veterinaria.turno.adapter.out.persistence;
 import com.veterinaria.turno.domain.model.EstadoTurno;
 import com.veterinaria.turno.domain.model.Turno;
 import com.veterinaria.turno.domain.port.out.TurnoRepositoryPort;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -22,12 +24,25 @@ public interface TurnoRepository extends JpaRepository<Turno, Long>, TurnoReposi
 
     List<Turno> findByMascotaIdOrderByFechaAscHoraAsc(Long mascotaId);
 
+    /**
+     * Pagina ordenada: el Pageable aporta LIMIT/OFFSET y el nombre del metodo el ORDER BY.
+     * El id desempata los turnos con la misma fecha y hora: sin un orden total, una fila podria
+     * repetirse o saltearse entre una pagina y la siguiente.
+     * Devuelve List (no Page): asi Spring Data no ejecuta la consulta de conteo; el total lo da count().
+     */
+    List<Turno> findAllByOrderByFechaAscHoraAscIdAsc(Pageable pageable);
+
     /** Derivado del nombre: SELECT ... LIMIT 1 con mascota, fecha y estado distinto al indicado. Sin SQL escrito. */
     boolean existsByMascotaIdAndFechaAndEstadoNot(Long mascotaId, LocalDate fecha, EstadoTurno estado);
 
     @Override
-    default List<Turno> buscarTodos() {
-        return findAll();
+    default List<Turno> buscarPagina(int pagina, int tamanio) {
+        return findAllByOrderByFechaAscHoraAscIdAsc(PageRequest.of(pagina, tamanio));
+    }
+
+    @Override
+    default long contarTodos() {
+        return count();
     }
 
     @Override

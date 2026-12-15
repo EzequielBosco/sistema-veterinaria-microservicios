@@ -5,8 +5,12 @@ import com.veterinaria.turno.adapter.in.web.dto.TurnoRequest;
 import com.veterinaria.turno.adapter.in.web.dto.TurnoResponse;
 import com.veterinaria.turno.adapter.in.web.dto.TurnoVeterinarioResponse;
 import com.veterinaria.turno.adapter.in.web.dto.VeterinarioTurnoResponse;
+import com.veterinaria.turno.domain.exception.BadRequestException;
+import com.veterinaria.turno.domain.model.Turno;
 import com.veterinaria.turno.domain.port.in.TurnoService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -32,25 +36,52 @@ import java.util.List;
 @RequiredArgsConstructor
 public class TurnoController {
 
+    // Paginacion del listado: los valores por defecto y el tope son decision de este adaptador, no del dominio
+    private static final String PAGINA_POR_DEFECTO = "0";
+    private static final String TAMANIO_POR_DEFECTO = "10";
+    private static final int TAMANIO_MAXIMO = 50;
+    private static final String HEADER_TOTAL = "X-Total-Count";
+
     private final TurnoService turnoService;
 
     @Operation(
-        summary = "Listar turnos / consultar agenda",
-        description = "Retorna todos los turnos. Si se desea filtrar la agenda, deben proveerse ambos parámetros 'veterinarioId' y 'fecha' juntos; pasar solo uno devuelve 400"
+        summary = "Listar turnos (paginado) / consultar agenda",
+        description = "Sin filtros devuelve una página de turnos ordenados por fecha ascendente (y por hora dentro del mismo día). " +
+            "'page' empieza en 0 (por defecto 0) y 'size' es la cantidad de turnos por página (por defecto 10, máximo 50: " +
+            "si se pide más se devuelven 50, sin error). El header X-Total-Count trae la cantidad total de turnos, no la de la página. " +
+            "Para consultar la agenda de un veterinario deben indicarse juntos 'veterinarioId' y 'fecha' (pasar solo uno devuelve 400): " +
+            "la agenda devuelve todos los turnos de ese día, sin paginar"
     )
     @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Lista obtenida exitosamente"),
-        @ApiResponse(responseCode = "400", description = "Se indicó solo uno de los parámetros de agenda",
+        @ApiResponse(responseCode = "200", description = "Lista obtenida exitosamente",
+            headers = @Header(name = HEADER_TOTAL, description = "Cantidad total de turnos registrados (solo en el listado paginado)",
+                schema = @Schema(type = "integer"))),
+        @ApiResponse(responseCode = "400", description = "Parámetros de paginación inválidos (page negativo o size menor a 1) " +
+            "o se indicó solo uno de los parámetros de agenda",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
     @GetMapping
     public ResponseEntity<List<TurnoResponse>> listarTodos(
             @RequestParam(required = false) Long veterinarioId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha) {
-        var turnos = (veterinarioId != null || fecha != null)
-                ? turnoService.buscarAgenda(veterinarioId, fecha)
-                : turnoService.listarTodos();
-        return ResponseEntity.ok(turnos.stream().map(TurnoMapper::toResponse).toList());
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha,
+            @Parameter(description = "Número de página, empieza en 0", example = "0")
+            @RequestParam(defaultValue = PAGINA_POR_DEFECTO) int page,
+            @Parameter(description = "Turnos por página, de 1 a 50 (si se pide más se devuelven 50)", example = "10")
+            @RequestParam(defaultValue = TAMANIO_POR_DEFECTO) int size) {
+        if (veterinarioId != null || fecha != null) {
+            // Agenda de un veterinario en un dia: igual que antes, sin paginar
+            return ResponseEntity.ok(aResponse(turnoService.buscarAgenda(veterinarioId, fecha)));
+        }
+        if (page < 0 || size < 1) {
+            throw new BadRequestException("Parámetros de paginación inválidos");
+        }
+        int tamanio = Math.min(size, TAMANIO_MAXIMO);   // pedir de mas no es un error: se recorta al maximo
+        // Dos consultas: la pagina (con LIMIT/OFFSET y ORDER BY en la base) y el total aparte para el header
+        var pagina = turnoService.listarPagina(page, tamanio);
+        long total = turnoService.contarTodos();
+        return ResponseEntity.ok()
+                .header(HEADER_TOTAL, String.valueOf(total))
+                .body(aResponse(pagina));
     }
 
     @Operation(summary = "Obtener turno por ID", description = "Retorna los datos de un turno a partir de su ID")
@@ -163,5 +194,9 @@ public class TurnoController {
     public ResponseEntity<Void> eliminarPorId(@PathVariable Long id) {
         turnoService.eliminarPorId(id);
         return ResponseEntity.noContent().build();
+    }
+
+    private List<TurnoResponse> aResponse(List<Turno> turnos) {
+        return turnos.stream().map(TurnoMapper::toResponse).toList();
     }
 }
