@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/auth_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: root
+    password: root
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+# Clave con la que ms-auth FIRMA los tokens (HS256). Minimo 256 bits = 32 caracteres: con menos,
+# JJWT 0.12 lanza WeakKeyException y el servicio no arranca.
+# DEBE ser IDENTICA a jwt.secret de api-gateway.yml, que la usa para VERIFICAR la firma (si difieren, todo da 401).
+# La variable de entorno JWT_SECRET, si existe, tiene prioridad (asi la clave real no queda en el repositorio).
+jwt:
+  secret: ${JWT_SECRET:huellitas-perdidas-secret-key-2026-muy-larga-para-ser-segura}
+
+info:
+  app:
+    name: ms-auth
+    description: Microservicio de autenticacion (registro, login y emision de JWT) - Huellitas Perdidas
+    version: 1.0.0
